@@ -8,10 +8,10 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228n';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228n';
-import { createLife } from './life.js?v=20261228n';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228n';
+import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228o';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228o';
+import { createLife } from './life.js?v=20261228o';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228o';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -21,7 +21,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.VSMShadowMap; // soft blurred shadows
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
@@ -43,31 +43,56 @@ try {
   composer.addPass(ssao);
   composer.addPass(new OutputPass());
 } catch { composer = null; }
-scene.background = new THREE.Color(0x8fc3dd);
+// HDRI sky: equirectangular sky (gradient, sun, clouds, haze) used as
+// background AND image-based lighting, so paint/glass reflect the sky.
+{
+  const c = document.createElement('canvas');
+  c.width = 2048; c.height = 1024;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 0, 1024);
+  grad.addColorStop(0, '#1f5fa8');
+  grad.addColorStop(0.42, '#5ea9d6');
+  grad.addColorStop(0.52, '#cfe6f2');
+  grad.addColorStop(0.56, '#e8e0cc');
+  grad.addColorStop(1, '#8a7f63');
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, 2048, 1024);
+  // Sun disc + glow (matches directional light direction roughly).
+  const sunX = 2048 * 0.32, sunY = 1024 * 0.3;
+  const glow = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, 340);
+  glow.addColorStop(0, 'rgba(255,250,225,1)');
+  glow.addColorStop(0.08, 'rgba(255,240,200,0.95)');
+  glow.addColorStop(0.35, 'rgba(255,230,180,0.35)');
+  glow.addColorStop(1, 'rgba(255,230,180,0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, 2048, 1024);
+  // Soft clouds.
+  for (let i = 0; i < 90; i++) {
+    const x = Math.random() * 2048, y = 90 + Math.random() * 330;
+    const w = 90 + Math.random() * 260, h = 16 + Math.random() * 34;
+    const cg = ctx.createRadialGradient(x, y, 0, x, y, w / 2);
+    cg.addColorStop(0, 'rgba(255,255,255,0.5)');
+    cg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.save(); ctx.translate(x, y); ctx.scale(1, h / w); ctx.translate(-x, -y);
+    ctx.fillStyle = cg;
+    ctx.beginPath(); ctx.arc(x, y, w / 2, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  const skyTex = new THREE.CanvasTexture(c);
+  skyTex.mapping = THREE.EquirectangularReflectionMapping;
+  skyTex.colorSpace = THREE.SRGBColorSpace;
+  scene.background = skyTex;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromEquirectangular(skyTex).texture;
+}
 scene.fog = new THREE.Fog(0xa8c8d8, 220, 1400);
 
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 4000);
 camera.position.set(0, 8, 18);
-// Ambient occlusion (SSAO): contact shading in corners, under cars,
-// trees and building bases so the city gains real depth.
-let composer = null;
-try {
-  composer = new EffectComposer(renderer);
-  composer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
-  composer.addPass(new RenderPass(scene, camera));
-  const ssao = new SSAOPass(scene, camera, innerWidth, innerHeight);
-  ssao.kernelRadius = 14;
-  ssao.minDistance = 0.004;
-  ssao.maxDistance = 0.09;
-  composer.addPass(ssao);
-  composer.addPass(new OutputPass());
-} catch { composer = null; }
-
-
-scene.add(new THREE.HemisphereLight(0xd8ecff, 0x8a7f63, 1.15));
+scene.add(new THREE.HemisphereLight(0xd8ecff, 0x8a7f63, 0.5)); // HDRI does most ambient
 const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.radius = 9;
+sun.shadow.blurSamples = 18;
 sun.shadow.camera.left = -90; sun.shadow.camera.right = 90;
 sun.shadow.camera.top = 90; sun.shadow.camera.bottom = -90;
 sun.shadow.camera.near = 10; sun.shadow.camera.far = 600;
@@ -75,17 +100,6 @@ sun.shadow.bias = -0.0004;
 scene.add(sun);
 scene.add(sun.target);
 
-// Sky dome with a simple vertical gradient.
-{
-  const skyGeo = new THREE.SphereGeometry(3000, 24, 12);
-  const skyMat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color(0x5ea9d6) }, bottom: { value: new THREE.Color(0xdceef2) } },
-    vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-    fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h=clamp(normalize(vP).y*1.6+0.25,0.0,1.0); gl_FragColor=vec4(mix(bottom,top,h),1.0); }',
-  });
-  scene.add(new THREE.Mesh(skyGeo, skyMat));
-}
 
 // ---------- Procedural textures ----------
 function canvasTexture(w, h, draw, repeat = true) {
