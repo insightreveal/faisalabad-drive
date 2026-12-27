@@ -5,9 +5,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode } from './city-data.js';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js';
 import { createLife } from './life.js';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel } from './vehicles.js';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -215,7 +215,39 @@ async function loadSatellite(centerLat, centerLng) {
   satelliteMesh.position.set((nwPos.x + sePos.x) / 2, -0.02, (nwPos.z + sePos.z) / 2);
   satelliteMesh.receiveShadow = true;
   scene.add(satelliteMesh);
+  satelliteSample = { canvas, nwPos, sePos };
+  applySatelliteRoofColors();
   return true;
+}
+
+
+// Colour every roof from the satellite photo at that building's real
+// position, so each building wears its actual roof colour.
+function applySatelliteRoofColors() {
+  if (!satelliteSample || !roofColorRanges.length) return;
+  const { canvas, nwPos, sePos } = satelliteSample;
+  const ctx = canvas.getContext('2d');
+  let img;
+  try { img = ctx.getImageData(0, 0, canvas.width, canvas.height); } catch { return; }
+  const touched = new Set();
+  for (const range of roofColorRanges) {
+    const u = (range.cx - nwPos.x) / (sePos.x - nwPos.x);
+    const v = (range.cz - nwPos.z) / (sePos.z - nwPos.z);
+    if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+    const px = Math.min(canvas.width - 1, Math.floor(u * canvas.width));
+    const py = Math.min(canvas.height - 1, Math.floor(v * canvas.height));
+    const idx = (py * canvas.width + px) * 4;
+    const r = img.data[idx] / 255, g = img.data[idx + 1] / 255, b = img.data[idx + 2] / 255;
+    if (r + g + b < 0.12) continue; // unloaded tile pixel
+    const attr = range.mesh.geometry.attributes.color;
+    for (let i = range.start; i < range.start + range.count; i++) {
+      attr.array[i * 3] = Math.min(1, r * 1.12);
+      attr.array[i * 3 + 1] = Math.min(1, g * 1.12);
+      attr.array[i * 3 + 2] = Math.min(1, b * 1.12);
+    }
+    touched.add(attr);
+  }
+  for (const attr of touched) attr.needsUpdate = true;
 }
 
 // ---------- City geometry ----------
@@ -227,6 +259,8 @@ let buildingIndex = new BuildingIndex();
 let cityCenter = { lat: ORIGIN.lat, lng: ORIGIN.lng };
 let cityLoading = false;
 let obstacleCircles = [];
+let roofColorRanges = [];
+let satelliteSample = null;
 
 // Flat ribbon along a polyline (road surface / sidewalk).
 function ribbonGeometry(points, width, y, vScale = 7) {
@@ -367,14 +401,15 @@ function buildCity(data) {
     if (!geo) continue;
     const color = BUILDING_COLORS[Math.floor(hashCode(b.id) * BUILDING_COLORS.length)];
     if (!byColor.has(color)) byColor.set(color, []);
-    byColor.get(color).push(geo);
+    byColor.get(color).push({ geo, building: b });
   }
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x8d8474, roughness: 1, side: THREE.DoubleSide });
-  for (const [color, geos] of byColor) {
-    const lids = [], sides = [];
-    for (const geo of geos) {
+  const roofMat = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide, vertexColors: true });
+  roofColorRanges = [];
+  for (const [color, entries] of byColor) {
+    const lids = [], sides = [], lidOwners = [];
+    for (const { geo, building } of entries) {
       const [lid, side] = splitByGroup(geo);
-      if (lid) lids.push(lid);
+      if (lid) { lids.push(lid); lidOwners.push(building); }
       if (side) sides.push(side);
     }
     const facadeMat = new THREE.MeshStandardMaterial({ map: facadeTex, color, roughness: 0.92, side: THREE.DoubleSide });
@@ -386,16 +421,33 @@ function buildCity(data) {
       cityGroup.add(walls);
     }
     if (lids.length) {
-      const roofs = new THREE.Mesh(mergeGeometries(lids), roofMat);
+      const mergedRoofs = mergeGeometries(lids);
+      const count = mergedRoofs.attributes.position.count;
+      const colors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) { colors[i * 3] = 0.55; colors[i * 3 + 1] = 0.51; colors[i * 3 + 2] = 0.45; }
+      mergedRoofs.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const roofs = new THREE.Mesh(mergedRoofs, roofMat);
       roofs.castShadow = true;
       roofs.receiveShadow = true;
       cityGroup.add(roofs);
+      let start = 0;
+      lids.forEach((lid, i) => {
+        const n = lid.attributes.position.count;
+        const pts = lidOwners[i].points;
+        roofColorRanges.push({
+          mesh: roofs, start, count: n,
+          cx: pts.reduce((a, q) => a + q.x, 0) / pts.length,
+          cz: pts.reduce((a, q) => a + q.z, 0) / pts.length,
+        });
+        start += n;
+      });
     }
   }
 
   addTreesAndLights(data);
   addBuildingDetails(data);
   addStreetLife(data);
+  addPlaceLabels(data);
   addGhantaGhar();
   if (life) {
     scene.remove(life.group);
@@ -426,8 +478,16 @@ function signTexture(name, bg) {
   });
 }
 function addBuildingDetails(data) {
-  const signMats = SHOP_NAMES.map((name, i) => new THREE.MeshStandardMaterial({
-    map: signTexture(name, SHOP_COLORS[i % SHOP_COLORS.length]), roughness: 0.7 }));
+  const signMatCache = new Map();
+  const signMatFor = (name) => {
+    const clean = String(name).slice(0, 34);
+    if (!signMatCache.has(clean)) {
+      const bg = SHOP_COLORS[Math.floor(hashCode(clean) * SHOP_COLORS.length)];
+      signMatCache.set(clean, new THREE.MeshStandardMaterial({
+        map: signTexture(clean.toUpperCase(), bg), roughness: 0.7 }));
+    }
+    return signMatCache.get(clean);
+  };
   const awningMats = SHOP_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, side: THREE.DoubleSide }));
   const tankGeo = new THREE.CylinderGeometry(0.85, 0.85, 1.25, 14);
   const tankMat = new THREE.MeshStandardMaterial({ color: 0x1e2124, roughness: 0.85 });
@@ -448,8 +508,14 @@ function addBuildingDetails(data) {
     const dirx = near.x - cx, dirz = near.z - cz;
     const dl = Math.hypot(dirx, dirz) || 1;
     // Signboard on the road-facing wall, ~3.4 m up.
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.95, 0.18),
-      signMats[Math.floor(hashCode(building.id) * signMats.length)]);
+    // Real name first: nearest mapped shop/bank/hotel to this building.
+    let poiName = null, poiDist = 42;
+    for (const poi of data.pois || []) {
+      const d = Math.hypot(poi.x - cx, poi.z - cz);
+      if (d < poiDist) { poiDist = d; poiName = poi.name; }
+    }
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.15, 0.18),
+      signMatFor(poiName || SHOP_NAMES[Math.floor(hashCode(building.id) * SHOP_NAMES.length)]));
     const wallDist = Math.max(2.2, near.distance - near.width / 2 - 0.6);
     sign.position.set(cx + (dirx / dl) * wallDist, 3.5, cz + (dirz / dl) * wallDist);
     sign.lookAt(near.x, 3.5, near.z);
@@ -542,6 +608,46 @@ function addTreesAndLights(data) {
 
 // Parked cars along road edges + bazaar stalls on sidewalks: the street
 // furniture that makes it feel like Faisalabad, not an empty model city.
+
+// Floating labels for real named places + green road-name signs at
+// major intersections, so the city reads like Faisalabad.
+let poiLabels = [];
+function addPlaceLabels(data) {
+  poiLabels = [];
+  const pois = [...(data.pois || [])]
+    .filter((poi) => Math.hypot(poi.x, poi.z) < 800)
+    .sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))
+    .slice(0, 70);
+  for (const poi of pois) {
+    const label = nameLabel(poi.name.slice(0, 34));
+    label.scale.set(7.5, 1.4, 1);
+    label.position.set(poi.x, 15, poi.z);
+    label.material.opacity = 0;
+    cityGroup.add(label);
+    poiLabels.push({ label, x: poi.x, z: poi.z });
+  }
+  // Road signs where named major roads meet.
+  const graph = buildRoadGraph(data.roads.filter((r) => r.drivable));
+  let signs = 0;
+  for (const node of graph.values()) {
+    if (signs >= 26 || node.neighbors.length < 3) continue;
+    const names = [...new Set(node.neighbors.map((e) => e.road.name).filter(Boolean))];
+    const major = node.neighbors.some((e) => ['primary', 'secondary', 'tertiary'].includes(e.road.class));
+    if (!names.length || !major || Math.hypot(node.x, node.z) < 30) continue;
+    if (hashCode(node.id + 'sign') > 0.5) continue;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 3.6, 6),
+      new THREE.MeshStandardMaterial({ color: 0x4a5058, metalness: 0.5, roughness: 0.5 }));
+    pole.position.set(node.x + 7, 1.8, node.z + 7);
+    cityGroup.add(pole);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.85, 0.12),
+      new THREE.MeshStandardMaterial({ map: signTexture(names[0].toUpperCase(), '#14532d'), roughness: 0.6 }));
+    board.position.set(node.x + 7, 3.7, node.z + 7);
+    board.lookAt(node.x, 3.7, node.z);
+    cityGroup.add(board);
+    signs++;
+  }
+}
+
 function addStreetLife(data) {
   let parked = 0, stalls = 0;
   const stallMats = SHOP_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
@@ -834,6 +940,7 @@ async function loadCity(centerLat, centerLng, firstLoad = false) {
     const data = parseOSM(xml);
     if (data.roads.length < 10) throw new Error('Map data looks empty');
     buildCity(data);
+    applySatelliteRoofColors();
     // Satellite loads in the background so the game starts fast; the
     // photo ground fades in under the city when its tiles arrive.
     loadSatellite(centerLat, centerLng).catch(() => false);
@@ -1022,6 +1129,10 @@ function animate(now) {
       }
     }
 
+    for (const item of poiLabels) {
+      const d = Math.hypot(item.x - carPos.x, item.z - carPos.z);
+      item.label.material.opacity = d < 130 ? 0.92 : d < 260 ? 0.92 * (1 - (d - 130) / 130) : 0;
+    }
     // Living city: traffic, pedestrians, signals.
     if (life) life.update(dt, carPos, now / 1000);
 

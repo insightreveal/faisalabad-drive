@@ -88,6 +88,18 @@ export function parseOSM(xmlText, origin = ORIGIN) {
   const roads = [];
   const buildings = [];
   const areas = [];
+  const pois = [];
+  // Named places (shops, banks, hotels, masjids, landmarks) — the real
+  // names that belong on signboards and labels.
+  const poiRe = /<node id="(\d+)"[^>]*lat="([\d.-]+)" lon="([\d.-]+)"[^>]*>([\s\S]*?)<\/node>/g;
+  while ((m = poiRe.exec(xmlText)) !== null) {
+    const tags = parseTags(m[4]);
+    const kind = tags.shop || tags.amenity || tags.tourism || tags.historic || tags.office || tags.leisure;
+    const name = tags['name:en'] || tags.name;
+    if (!kind || !name) continue;
+    const lat = parseFloat(m[2]), lng = parseFloat(m[3]);
+    pois.push({ id: m[1], name, kind, lat, lng, ...project(lat, lng, origin) });
+  }
   const wayRe = /<way id="(\d+)"[^>]*>([\s\S]*?)<\/way>/g;
   while ((m = wayRe.exec(xmlText)) !== null) {
     const id = m[1];
@@ -127,7 +139,7 @@ export function parseOSM(xmlText, origin = ORIGIN) {
       if (kind) areas.push({ id, kind, points });
     }
   }
-  return { roads, buildings, areas };
+  return { roads, buildings, areas, pois };
 }
 
 export function bboxAround(lat, lng, halfLatDeg = 0.0085, halfLngDeg = 0.010) {
