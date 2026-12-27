@@ -4,10 +4,14 @@
 // steering turns the car (the world does not rotate around a map sprite).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228m';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228m';
-import { createLife } from './life.js?v=20261228m';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228m';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228n';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228n';
+import { createLife } from './life.js?v=20261228n';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228n';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -24,11 +28,41 @@ renderer.toneMappingExposure = 1.05;
 $('#game').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+
+// Ambient occlusion (SSAO): contact shading in corners, under cars,
+// trees and building bases so the city gains real depth.
+let composer = null;
+try {
+  composer = new EffectComposer(renderer);
+  composer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+  composer.addPass(new RenderPass(scene, camera));
+  const ssao = new SSAOPass(scene, camera, innerWidth, innerHeight);
+  ssao.kernelRadius = 14;
+  ssao.minDistance = 0.004;
+  ssao.maxDistance = 0.09;
+  composer.addPass(ssao);
+  composer.addPass(new OutputPass());
+} catch { composer = null; }
 scene.background = new THREE.Color(0x8fc3dd);
 scene.fog = new THREE.Fog(0xa8c8d8, 220, 1400);
 
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 4000);
 camera.position.set(0, 8, 18);
+// Ambient occlusion (SSAO): contact shading in corners, under cars,
+// trees and building bases so the city gains real depth.
+let composer = null;
+try {
+  composer = new EffectComposer(renderer);
+  composer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+  composer.addPass(new RenderPass(scene, camera));
+  const ssao = new SSAOPass(scene, camera, innerWidth, innerHeight);
+  ssao.kernelRadius = 14;
+  ssao.minDistance = 0.004;
+  ssao.maxDistance = 0.09;
+  composer.addPass(ssao);
+  composer.addPass(new OutputPass());
+} catch { composer = null; }
+
 
 scene.add(new THREE.HemisphereLight(0xd8ecff, 0x8a7f63, 1.15));
 const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
@@ -1295,6 +1329,7 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  if (composer) composer.setSize(innerWidth, innerHeight);
 });
 
 // ---------- Minimap (heading-up, roads around the car) ----------
@@ -1518,7 +1553,7 @@ function animate(now) {
     drawMinimap(p.x, p.z);
   }
 
-  renderer.render(scene, camera);
+  if (composer) composer.render(); else renderer.render(scene, camera);
 }
 
 // Debug/testing hook (also lets automated checks confirm the world loaded).
