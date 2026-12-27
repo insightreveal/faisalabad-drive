@@ -4,10 +4,10 @@
 // steering turns the car (the world does not rotate around a map sprite).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228g';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228g';
-import { createLife } from './life.js?v=20261228g';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228g';
+import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228h';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228h';
+import { createLife } from './life.js?v=20261228h';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228h';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -176,6 +176,7 @@ async function loadSatellite(centerLat, centerLng) {
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#8d8875';
+  ctx.filter = 'saturate(0.45) contrast(0.92) brightness(1.12)';
   ctx.fillRect(0, 0, size, size);
   const jobs = [];
   for (let dy = -span; dy <= span; dy++) {
