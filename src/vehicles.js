@@ -294,6 +294,16 @@ export function buildVehicleMesh(model, colorHex) {
     add(new THREE.BoxGeometry(W * 0.36, 0.07, 0.06), tailMat, 0, belt - 0.1, L / 2 + 0.04);
     add(new THREE.BoxGeometry(0.58, 0.17, 0.04),
       new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.5 }), 0, ride + 0.16, -L / 2 - 0.24);
+    // Volumetric headlight beams (additive cones).
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xfff2c8, transparent: true, opacity: 0.07,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    for (const side of [-1, 1]) {
+      const beam = new THREE.Mesh(new THREE.ConeGeometry(0.85, 7, 16, 1, true), beamMat);
+      beam.position.set(side * W * 0.34, belt - 0.18, -L / 2 - 3.6);
+      beam.rotation.x = -Math.PI / 2 - 0.045;
+      g.add(beam);
+    }
     const exhaust = add(new THREE.CylinderGeometry(0.045, 0.045, 0.22, 10), chrome,
       -W * 0.32, ride - 0.02, L / 2 + 0.12);
     exhaust.rotation.x = Math.PI / 2;

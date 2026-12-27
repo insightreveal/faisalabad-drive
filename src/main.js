@@ -8,10 +8,12 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228o';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228o';
-import { createLife } from './life.js?v=20261228o';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228o';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
+import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228p';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228p';
+import { createLife } from './life.js?v=20261228p';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228p';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -32,6 +34,7 @@ const scene = new THREE.Scene();
 // Ambient occlusion (SSAO): contact shading in corners, under cars,
 // trees and building bases so the city gains real depth.
 let composer = null;
+let motionBlurPass = null;
 try {
   composer = new EffectComposer(renderer);
   composer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
@@ -41,6 +44,12 @@ try {
   ssao.minDistance = 0.004;
   ssao.maxDistance = 0.09;
   composer.addPass(ssao);
+  // Volumetric glow (bloom on sun/lights) + speed motion blur.
+  const bloom = new UnrealBloomPass(
+    new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.65, 0.85);
+  composer.addPass(bloom);
+  motionBlurPass = new AfterimagePass(0.0);
+  composer.addPass(motionBlurPass);
   composer.addPass(new OutputPass());
 } catch { composer = null; }
 // HDRI sky: equirectangular sky (gradient, sun, clouds, haze) used as
@@ -100,6 +109,25 @@ sun.shadow.bias = -0.0004;
 scene.add(sun);
 scene.add(sun.target);
 
+
+
+// Dust motes drifting in the sunlight around the car (volumetric air).
+let dustPoints = null;
+{
+  const N = 420;
+  const pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    pos[i * 3] = (Math.random() - 0.5) * 90;
+    pos[i * 3 + 1] = Math.random() * 14;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * 90;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  dustPoints = new THREE.Points(geo, new THREE.PointsMaterial({
+    color: 0xfff2d8, size: 0.14, transparent: true, opacity: 0.4,
+    depthWrite: false, blending: THREE.AdditiveBlending }));
+  scene.add(dustPoints);
+}
 
 // ---------- Procedural textures ----------
 function canvasTexture(w, h, draw, repeat = true) {
@@ -1551,6 +1579,14 @@ function animate(now) {
     camera.updateProjectionMatrix();
   }
 
+  if (dustPoints) {
+    dustPoints.position.set(p.x, vehicle.y, p.z);
+    dustPoints.rotation.y = now * 0.000012;
+  }
+  if (motionBlurPass) {
+    const sp = Math.abs(vehicle.speed);
+    motionBlurPass.uniforms.damp.value = sp > 14 ? Math.min(0.72, (sp - 14) / 26) : 0.0;
+  }
   // Sun + shadows follow the car.
   sun.position.set(p.x - 180, 260, p.z + 120);
   sun.target.position.set(p.x, 0, p.z);
