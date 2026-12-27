@@ -3,7 +3,7 @@
 // into roads, buildings and green/water areas. Pure functions, no browser
 // dependencies, so they can be unit-tested in Node.
 
-export const ORIGIN = { lat: 31.4180, lng: 73.0790 }; // Ghanta Ghar
+export const ORIGIN = { lat: 31.4187077, lng: 73.0790905 }; // Ghanta Ghar clock tower (OSM node 4987211622)
 const METERS_PER_DEG_LAT = 111320;
 
 // Project lat/lng to local metres: x = east, z = south (so north is -z,

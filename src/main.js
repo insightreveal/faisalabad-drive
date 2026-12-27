@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js';
 import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode } from './city-data.js';
 import { createLife } from './life.js';
-import { VEHICLE_MODELS, buildVehicleMesh } from './vehicles.js';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel } from './vehicles.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -395,6 +395,7 @@ function buildCity(data) {
 
   addTreesAndLights(data);
   addBuildingDetails(data);
+  addStreetLife(data);
   addGhantaGhar();
   if (life) {
     scene.remove(life.group);
@@ -489,10 +490,16 @@ function addTreesAndLights(data) {
       acc = 0;
       const dx = (b.x - a.x) / (segLen || 1), dz = (b.z - a.z) / (segLen || 1);
       const side = hashCode(road.id + i) > 0.5 ? 1 : -1;
-      const off = road.width / 2 + 2.6;
-      const tx = a.x + (-dz) * off * side, tz = a.z + dx * off * side;
+      const off = road.width / 2 + 2.8;
+      const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+      const tx = mx + (-dz) * off * side, tz = mz + dx * off * side;
+      if (Math.hypot(tx, tz) < 24) continue; // keep the Ghanta Ghar plaza clear
       const ll = unproject(tx, tz);
       if (buildingIndex.collides(ll.lng, ll.lat, 0)) continue;
+      // Never on any road: check against every road, not just this one
+      // (intersections used to drop trees into the crossing street).
+      const nearAny = nearestRoad(data.roads, tx, tz);
+      if (nearAny && nearAny.distance < nearAny.width / 2 + 1.5) continue;
       if (major && lightSpots.length < 260) { lightSpots.push({ x: tx, z: tz }); obstacleCircles.push({ x: tx, z: tz, radius: 0.32, kind: 'streetlight' }); }
       else if (treeSpots.length < 420) { treeSpots.push({ x: tx, z: tz, s: 0.8 + hashCode(road.id + 't' + i) * 0.7 }); obstacleCircles.push({ x: tx, z: tz, radius: 0.42, kind: 'tree' }); }
     }
@@ -532,37 +539,193 @@ function addTreesAndLights(data) {
 
 // Ghanta Ghar clock tower landmark at the origin (visual anchor, not a
 // surveyed model).
+
+// Parked cars along road edges + bazaar stalls on sidewalks: the street
+// furniture that makes it feel like Faisalabad, not an empty model city.
+function addStreetLife(data) {
+  let parked = 0, stalls = 0;
+  const stallMats = SHOP_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 1 });
+  for (const road of data.roads) {
+    if (!road.drivable || road.width < 7) continue;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const a = road.points[i], b = road.points[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+      if (segLen < 18) continue;
+      const dx = (b.x - a.x) / segLen, dz = (b.z - a.z) / segLen;
+      const heading = Math.atan2(dx, -dz);
+      const roll = hashCode(road.id + 'park' + i);
+      if (parked < 46 && roll < 0.34) {
+        const side = roll < 0.17 ? 1 : -1;
+        const off = road.width / 2 - 1.25;
+        const px = (a.x + b.x) / 2 + (-dz) * off * side;
+        const pz = (a.z + b.z) / 2 + dx * off * side;
+        if (Math.hypot(px, pz) > 26) {
+          const model = pickTrafficModel();
+          if (model.style !== 'bus') {
+            const mesh = buildVehicleMesh(model, model.colors[Math.floor(hashCode(road.id + i) * model.colors.length)]);
+            mesh.position.set(px, 0.05, pz);
+            mesh.rotation.y = -heading + (side > 0 ? 0 : Math.PI);
+            cityGroup.add(mesh);
+            obstacleCircles.push({ x: px, z: pz, radius: model.length * 0.36, kind: 'parked ' + model.name });
+            parked++;
+          }
+        }
+      } else if (stalls < 60 && roll > 0.82 && road.name) {
+        const side = roll > 0.91 ? 1 : -1;
+        const off = road.width / 2 + 1.9;
+        const px = (a.x + b.x) / 2 + (-dz) * off * side;
+        const pz = (a.z + b.z) / 2 + dx * off * side;
+        const ll = unproject(px, pz);
+        if (Math.hypot(px, pz) < 26 || buildingIndex.collides(ll.lng, ll.lat, 0)) continue;
+        const nearAny = nearestRoad(data.roads, px, pz);
+        if (nearAny && nearAny.distance < nearAny.width / 2 + 0.8) continue;
+        const stall = new THREE.Group();
+        const counter = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.05, 1.3), woodMat);
+        counter.position.y = 0.55; counter.castShadow = true;
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.09, 1.9),
+          stallMats[Math.floor(hashCode(road.id + 'stall' + i) * stallMats.length)]);
+        canopy.position.y = 2.25; canopy.rotation.x = 0.16; canopy.castShadow = true;
+        stall.add(counter, canopy);
+        for (const [ox, oz] of [[-1.25, -0.8], [1.25, -0.8], [-1.25, 0.8], [1.25, 0.8]]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.25, 6), woodMat);
+          post.position.set(ox, 1.12, oz);
+          stall.add(post);
+        }
+        stall.position.set(px, 0, pz);
+        stall.rotation.y = -heading;
+        cityGroup.add(stall);
+        obstacleCircles.push({ x: px, z: pz, radius: 1.35, kind: 'stall' });
+        stalls++;
+      }
+    }
+  }
+}
+
 function addGhantaGhar() {
+  // Ghanta Ghar (1903-1905): red sandstone Indo-Saracenic clock tower,
+  // ~95 ft (29 m), four tiers, arched louvered windows, gallery balcony,
+  // four clock faces, corner chhatris and a central dome — standing on
+  // its circular plaza where the eight bazaars meet. ORIGIN is the
+  // tower's real OSM coordinates, so (0,0) is the circle centre.
   const g = new THREE.Group();
-  const stone = new THREE.MeshStandardMaterial({ color: 0xc9a978, roughness: 0.9 });
-  const stoneDark = new THREE.MeshStandardMaterial({ color: 0xa9885c, roughness: 0.95 });
-  const base = new THREE.Mesh(new THREE.BoxGeometry(13, 4, 13), stoneDark);
-  base.position.y = 2; g.add(base);
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.6, 17, 8), stone);
-  shaft.position.y = 4 + 8.5; g.add(shaft);
-  const gallery = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 2.2, 8), stoneDark);
-  gallery.position.y = 22; g.add(gallery);
-  const dome = new THREE.Mesh(new THREE.ConeGeometry(4.2, 6, 8),
-    new THREE.MeshStandardMaterial({ color: 0x7d4d38, roughness: 0.85 }));
-  dome.position.y = 26.1; g.add(dome);
-  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8),
-    new THREE.MeshStandardMaterial({ color: 0xd9b45c, metalness: 0.7, roughness: 0.35 }));
-  finial.position.y = 29.6; g.add(finial);
-  // Clock faces on four sides.
-  const clockMat = new THREE.MeshStandardMaterial({ color: 0xf7f3e6, roughness: 0.5 });
-  const handMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
+  const sandstoneTex = canvasTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#9c4a34'; ctx.fillRect(0, 0, w, h);
+    noise(ctx, w, h, 1600, ['#a8553c', '#8f4230', '#b05f42', '#93452f'], 5);
+    ctx.strokeStyle = 'rgba(70,32,22,0.55)'; ctx.lineWidth = 2;
+    for (let y = 0; y <= h; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    for (let row = 0; row < 8; row++) {
+      for (let x = (row % 2) * 32; x <= w; x += 64) {
+        ctx.beginPath(); ctx.moveTo(x, row * 32); ctx.lineTo(x, row * 32 + 32); ctx.stroke();
+      }
+    }
+  });
+  sandstoneTex.wrapS = sandstoneTex.wrapT = THREE.RepeatWrapping;
+  const stone = new THREE.MeshStandardMaterial({ map: sandstoneTex, roughness: 0.92 });
+  const stoneLight = new THREE.MeshStandardMaterial({ color: 0xc7a184, roughness: 0.9 });
+  const stoneDark = new THREE.MeshStandardMaterial({ color: 0x7e3b2a, roughness: 0.95 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x241a16, roughness: 1 });
+  const add = (geo, mat, x, y, z, ry = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.y = ry;
+    m.castShadow = true; m.receiveShadow = true;
+    g.add(m);
+    return m;
+  };
+  // Circular plaza island with curb, paving rings and grass.
+  const plaza = add(new THREE.CylinderGeometry(17, 17.6, 0.35, 48),
+    new THREE.MeshStandardMaterial({ color: 0xb8a88e, roughness: 1 }), 0, 0.17, 0);
+  plaza.castShadow = false;
+  add(new THREE.CylinderGeometry(12.5, 12.5, 0.42, 48),
+    new THREE.MeshStandardMaterial({ color: 0x6f8f4e, roughness: 1 }), 0, 0.2, 0).castShadow = false;
+  add(new THREE.TorusGeometry(17, 0.22, 8, 64), stoneLight, 0, 0.36, 0).rotation.x = Math.PI / 2;
+  // Stepped square plinth.
+  add(new THREE.BoxGeometry(13.5, 0.8, 13.5), stoneDark, 0, 0.75, 0);
+  add(new THREE.BoxGeometry(11.5, 0.8, 11.5), stone, 0, 1.5, 0);
+  // Four tapering tiers with string courses between them.
+  const tiers = [
+    { w: 8.6, y0: 1.9, y1: 8.5 }, { w: 7.6, y0: 8.5, y1: 14.5 },
+    { w: 6.8, y0: 14.5, y1: 20 }, { w: 6.2, y0: 20, y1: 24.2 },
+  ];
+  for (const tier of tiers) {
+    const h = tier.y1 - tier.y0;
+    add(new THREE.CylinderGeometry(tier.w * 0.66, tier.w * 0.72, h, 4), stone,
+      0, tier.y0 + h / 2, 0, Math.PI / 4);
+    add(new THREE.BoxGeometry(tier.w + 0.7, 0.45, tier.w + 0.7), stoneLight, 0, tier.y1, 0);
+  }
+  // Arched doorway + stacked arched louvered windows on each face.
+  const archShape = new THREE.Shape();
+  archShape.moveTo(-0.75, 0); archShape.lineTo(-0.75, 2.1);
+  archShape.absarc(0, 2.1, 0.75, Math.PI, 0, true);
+  archShape.lineTo(0.75, 0); archShape.closePath();
+  const archGeo = new THREE.ShapeGeometry(archShape);
   for (let i = 0; i < 4; i++) {
     const angle = (i * Math.PI) / 2;
-    const face = new THREE.Mesh(new THREE.CircleGeometry(1.9, 28), clockMat);
-    face.position.set(Math.sin(angle) * 3.85, 18.6, Math.cos(angle) * 3.85);
-    face.rotation.y = angle;
-    g.add(face);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.35, 0.05), handMat);
-    hand.position.set(Math.sin(angle) * 3.92, 18.95, Math.cos(angle) * 3.92);
-    hand.rotation.y = angle; hand.rotation.z = -0.7;
-    g.add(hand);
+    const fx = Math.sin(angle), fz = Math.cos(angle);
+    const door = add(archGeo, dark, fx * 4.42, 1.95, fz * 4.42, angle);
+    door.scale.setScalar(1.5);
+    for (const [wy, wr] of [[11.2, 3.82], [17, 3.42], [21.6, 3.14]]) {
+      const win = add(archGeo, dark, fx * wr, wy, fz * wr, angle);
+      win.scale.set(0.72, 0.95, 1);
+      add(new THREE.BoxGeometry(1.5, 0.22, 0.24), stoneLight, fx * (wr + 0.05), wy - 0.12, fz * (wr + 0.05), angle);
+    }
   }
-  g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  // Gallery balcony with balustrade below the clock chamber.
+  add(new THREE.BoxGeometry(8.4, 0.5, 8.4), stoneLight, 0, 24.45, 0);
+  for (let i = 0; i < 4; i++) {
+    const angle = (i * Math.PI) / 2;
+    const fx = Math.sin(angle), fz = Math.cos(angle);
+    add(new THREE.BoxGeometry(8.4, 0.16, 0.16), stoneLight, fx * 4.1, 25.55, fz * 4.1, angle);
+    for (let b = -3.6; b <= 3.6; b += 0.72) {
+      add(new THREE.CylinderGeometry(0.07, 0.09, 0.85, 6), stoneLight,
+        fx * 4.1 + fz * b, 25.1, fz * 4.1 - fx * b);
+    }
+  }
+  // Clock chamber + four white clock faces with hands.
+  add(new THREE.BoxGeometry(6.6, 3.4, 6.6), stone, 0, 26.4, 0);
+  const clockMat = new THREE.MeshStandardMaterial({ color: 0xf7f3e6, roughness: 0.45 });
+  const handMat = new THREE.MeshBasicMaterial({ color: 0x1c1c1c });
+  const nowDate = new Date();
+  const hourAngle = ((nowDate.getHours() % 12) + nowDate.getMinutes() / 60) / 12 * Math.PI * 2;
+  const minAngle = nowDate.getMinutes() / 60 * Math.PI * 2;
+  for (let i = 0; i < 4; i++) {
+    const angle = (i * Math.PI) / 2;
+    const fx = Math.sin(angle), fz = Math.cos(angle);
+    add(new THREE.CylinderGeometry(1.75, 1.75, 0.22, 28), stoneDark, fx * 3.32, 26.6, fz * 3.32, angle)
+      .rotation.x = Math.PI / 2;
+    const face = add(new THREE.CircleGeometry(1.55, 28), clockMat, fx * 3.46, 26.6, fz * 3.46, angle);
+    face.castShadow = false;
+    for (const [len, ang, wid] of [[0.95, hourAngle, 0.16], [1.35, minAngle, 0.11]]) {
+      const hand = add(new THREE.BoxGeometry(wid, len, 0.05), handMat,
+        fx * 3.52 - Math.cos(angle) * Math.sin(ang) * len * 0.32,
+        26.6 + Math.cos(ang) * len * 0.32,
+        fz * 3.52 + Math.sin(angle) * Math.sin(ang) * len * 0.32, angle);
+      hand.rotation.z = -ang;
+      hand.castShadow = false;
+    }
+  }
+  // Corner chhatris (small domed pavilions).
+  for (const [cx, cz] of [[-3.9, -3.9], [3.9, -3.9], [-3.9, 3.9], [3.9, 3.9]]) {
+    add(new THREE.BoxGeometry(1.7, 0.35, 1.7), stoneLight, cx, 24.85, cz);
+    for (const [px, pz] of [[-0.62, -0.62], [0.62, -0.62], [-0.62, 0.62], [0.62, 0.62]]) {
+      add(new THREE.CylinderGeometry(0.1, 0.12, 1.7, 6), stone, cx + px, 25.85, cz + pz);
+    }
+    const dome = add(new THREE.SphereGeometry(1.15, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+      stoneDark, cx, 26.7, cz);
+    dome.scale.y = 1.25;
+    add(new THREE.SphereGeometry(0.17, 8, 6),
+      new THREE.MeshStandardMaterial({ color: 0xd9b45c, metalness: 0.7, roughness: 0.35 }), cx, 28.35, cz);
+  }
+  // Central dome on a drum + finial. Total height ~29 m (95 ft).
+  add(new THREE.CylinderGeometry(2.9, 3.2, 1.1, 8), stone, 0, 28.65, 0);
+  const mainDome = add(new THREE.SphereGeometry(2.95, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+    stoneDark, 0, 29.15, 0);
+  mainDome.scale.y = 1.18;
+  add(new THREE.CylinderGeometry(0.09, 0.14, 1.5, 8),
+    new THREE.MeshStandardMaterial({ color: 0xd9b45c, metalness: 0.7, roughness: 0.35 }), 0, 33.1, 0);
+  add(new THREE.SphereGeometry(0.3, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0xd9b45c, metalness: 0.7, roughness: 0.35 }), 0, 33.95, 0);
   cityGroup.add(g);
 }
 
