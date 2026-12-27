@@ -4,10 +4,10 @@
 // steering turns the car (the world does not rotate around a map sprite).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228h';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228h';
-import { createLife } from './life.js?v=20261228h';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228h';
+import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228i';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228i';
+import { createLife } from './life.js?v=20261228i';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228i';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -135,6 +135,64 @@ const facadeTex = canvasTexture(256, 256, (ctx, w, h) => {
   }
 });
 
+
+// Three more facade styles so buildings stop looking identical:
+// exposed brick, bazaar shopfront, concrete with balconies.
+const brickTex = canvasTexture(256, 256, (ctx, w, h) => {
+  ctx.fillStyle = '#a86850'; ctx.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y += 12) {
+    for (let x = -20; x < w; x += 42) {
+      ctx.fillStyle = ['#b2745a', '#9c5f46', '#aa6c52'][(x + y) % 3 === 0 ? 0 : (x + y) % 3 === 1 ? 1 : 2];
+      ctx.fillRect(x + (y % 24 ? 21 : 0), y + 1, 40, 10);
+    }
+  }
+  for (let floor = 0; floor < 4; floor++) for (let col = 0; col < 4; col++) {
+    const x = 17 + col * 61, y = 13 + floor * 64;
+    ctx.fillStyle = '#e8e2d2'; ctx.fillRect(x - 3, y - 3, 40, 48);
+    ctx.fillStyle = '#26333e'; ctx.fillRect(x, y, 34, 42);
+    ctx.fillStyle = 'rgba(190,220,240,0.35)'; ctx.fillRect(x + 3, y + 3, 12, 36);
+  }
+});
+const shopfrontTex = canvasTexture(256, 256, (ctx, w, h) => {
+  ctx.fillStyle = '#f3ede0'; ctx.fillRect(0, 0, w, h);
+  noise(ctx, w, h, 900, ['#eae2d0', '#e0d6c0'], 4);
+  for (let floor = 0; floor < 3; floor++) for (let col = 0; col < 4; col++) {
+    const x = 17 + col * 61, y = 10 + floor * 58;
+    ctx.fillStyle = '#7a6a52'; ctx.fillRect(x - 3, y - 3, 40, 44);
+    ctx.fillStyle = '#2c3a46'; ctx.fillRect(x, y, 34, 38);
+    ctx.fillStyle = 'rgba(190,220,240,0.4)'; ctx.fillRect(x + 3, y + 3, 12, 32);
+  }
+  // Ground floor: open shopfronts with shutters and glass.
+  ctx.fillStyle = '#5a4a38'; ctx.fillRect(0, 196, w, 8);
+  for (let col = 0; col < 3; col++) {
+    const x = 8 + col * 84;
+    ctx.fillStyle = '#1e2a32'; ctx.fillRect(x, 204, 76, 52);
+    ctx.fillStyle = 'rgba(200,230,245,0.5)'; ctx.fillRect(x + 4, 208, 26, 44);
+    ctx.fillStyle = '#8a9096';
+    for (let s = 0; s < 5; s++) ctx.fillRect(x + 40, 206 + s * 10, 32, 3);
+  }
+});
+const balconyTex = canvasTexture(256, 256, (ctx, w, h) => {
+  ctx.fillStyle = '#e9e4d8'; ctx.fillRect(0, 0, w, h);
+  noise(ctx, w, h, 1100, ['#ded6c6', '#d2c8b2'], 4);
+  for (let floor = 0; floor < 4; floor++) {
+    ctx.fillStyle = 'rgba(80,70,55,0.35)';
+    ctx.fillRect(0, floor * 64 + 58, w, 6);
+    for (let col = 0; col < 3; col++) {
+      const x = 14 + col * 84, y = 12 + floor * 64;
+      ctx.fillStyle = '#26333e'; ctx.fillRect(x, y, 62, 40);
+      ctx.fillStyle = 'rgba(190,220,240,0.4)'; ctx.fillRect(x + 4, y + 4, 20, 32);
+      ctx.strokeStyle = 'rgba(40,45,50,0.8)'; ctx.lineWidth = 2;
+      for (let r = 0; r < 7; r++) {
+        ctx.beginPath(); ctx.moveTo(x + r * 10, y + 34); ctx.lineTo(x + r * 10, y + 52); ctx.stroke();
+      }
+      ctx.fillStyle = '#cfd4d6'; ctx.fillRect(x + 38, y + 42, 22, 11); // AC unit
+    }
+  }
+});
+const FACADE_TEXTURES = [facadeTex, brickTex, shopfrontTex, balconyTex];
+for (const tex of FACADE_TEXTURES) { tex.wrapS = tex.wrapT = THREE.RepeatWrapping; }
+
 // ---------- Ground ----------
 {
   const ground = new THREE.Mesh(
@@ -258,7 +316,8 @@ function applySatelliteRoofColors() {
 }
 
 // ---------- City geometry ----------
-const BUILDING_COLORS = [0xd8c6a5, 0xcbb693, 0xe2d7c0, 0xc4a882, 0xb8b2a4, 0xd3b48f, 0xe8e0cc, 0xbf9d7a, 0xcac0aa, 0xdcc9ae];
+const BUILDING_COLORS = [0xd8c6a5, 0xcbb693, 0xe2d7c0, 0xc4a882, 0xb8b2a4, 0xd3b48f, 0xe8e0cc,
+  0xbf9d7a, 0xcac0aa, 0xdcc9ae, 0xd8b8a8, 0xb8c8b8, 0xa8b8c8, 0xe0c8d8, 0xc8d8c0, 0xf0e6d2];
 const cityGroup = new THREE.Group();
 scene.add(cityGroup);
 let cityData = { roads: [], buildings: [], areas: [] };
@@ -356,10 +415,63 @@ function disposeGroup(group) {
   group.clear();
 }
 
+
+// OSM building coverage in the old city is patchy; the satellite photo
+// shows continuous shop rows. Fill gaps along named/major roads with
+// aligned shop buildings (varied size/height) so streets read built-up.
+function addInfillBuildings(data) {
+  if (data._infilled) return;
+  data._infilled = true;
+  const centroids = data.buildings.map((b) => ({
+    x: b.points.reduce((a, q) => a + q.x, 0) / b.points.length,
+    z: b.points.reduce((a, q) => a + q.z, 0) / b.points.length,
+  }));
+  let added = 0;
+  for (const road of data.roads) {
+    if (added >= 300) break;
+    if (!road.drivable || !(road.name || ['primary', 'secondary', 'tertiary'].includes(road.class))) continue;
+    for (let i = 0; i < road.points.length - 1 && added < 300; i++) {
+      const a = road.points[i], b = road.points[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+      if (segLen < 8) continue;
+      const dx = (b.x - a.x) / segLen, dz = (b.z - a.z) / segLen;
+      for (let d = 7; d < segLen; d += 13.5) {
+        for (const side of [-1, 1]) {
+          const off = road.width / 2 + 7.5;
+          const cx = a.x + dx * d - dz * off * side;
+          const cz = a.z + dz * d + dx * off * side;
+          if (Math.hypot(cx, cz) < 32 || Math.hypot(cx, cz) > 780) continue;
+          const seed = road.id + ':' + i + ':' + Math.round(d) + ':' + side;
+          if (hashCode(seed) > 0.8) continue;
+          if (centroids.some((c) => Math.hypot(c.x - cx, c.z - cz) < 17)) continue;
+          const nearAny = nearestRoad(data.roads, cx, cz);
+          if (!nearAny || nearAny.distance < nearAny.width / 2 + 4.5) continue;
+          const wHalf = 5.4 + hashCode(seed + 'w') * 1.6;
+          const dHalf = 4.6 + hashCode(seed + 'd') * 1.8;
+          const height = 6 + Math.floor(hashCode(seed + 'h') * 4) * 3.1;
+          const corners = [[-wHalf, -dHalf], [wHalf, -dHalf], [wHalf, dHalf], [-wHalf, dHalf]]
+            .map(([lx, lz]) => ({
+              x: cx + dx * lx - dz * lz * side,
+              z: cz + dz * lx + dx * lz * side,
+            }));
+          const ring = corners.map((q) => { const ll = unproject(q.x, q.z); return [ll.lng, ll.lat]; });
+          data.buildings.push({
+            id: 'infill-' + seed, tags: { building: 'retail' }, height,
+            points: corners, ring, infill: true,
+          });
+          centroids.push({ x: cx, z: cz });
+          added++;
+        }
+      }
+    }
+  }
+}
+
 function buildCity(data) {
   disposeGroup(cityGroup);
   obstacleCircles = [{ x: 0, z: 0, radius: 6.8, kind: 'Ghanta Ghar' }];
   cityData = data;
+  addInfillBuildings(data);
   buildingIndex = new BuildingIndex();
   for (const b of data.buildings) buildingIndex.addBuilding(b.ring);
 
@@ -407,19 +519,21 @@ function buildCity(data) {
     const geo = buildingGeometry(b);
     if (!geo) continue;
     const color = BUILDING_COLORS[Math.floor(hashCode(b.id) * BUILDING_COLORS.length)];
-    if (!byColor.has(color)) byColor.set(color, []);
-    byColor.get(color).push({ geo, building: b });
+    const style = b.infill ? 2 : Math.floor(hashCode(b.id + 'facade') * FACADE_TEXTURES.length);
+    const key = color + '|' + style;
+    if (!byColor.has(key)) byColor.set(key, { color, style, entries: [] });
+    byColor.get(key).entries.push({ geo, building: b });
   }
   const roofMat = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide, vertexColors: true });
   roofColorRanges = [];
-  for (const [color, entries] of byColor) {
+  for (const { color, style, entries } of byColor.values()) {
     const lids = [], sides = [], lidOwners = [];
     for (const { geo, building } of entries) {
       const [lid, side] = splitByGroup(geo);
       if (lid) { lids.push(lid); lidOwners.push(building); }
       if (side) sides.push(side);
     }
-    const facadeMat = new THREE.MeshStandardMaterial({ map: facadeTex, color, roughness: 0.92, side: THREE.DoubleSide });
+    const facadeMat = new THREE.MeshStandardMaterial({ map: FACADE_TEXTURES[style], color, roughness: 0.92, side: THREE.DoubleSide });
     facadeMat._own = true;
     if (sides.length) {
       const walls = new THREE.Mesh(mergeGeometries(sides), facadeMat);
@@ -508,10 +622,10 @@ function addBuildingDetails(data) {
     if (hashCode(building.id + 'tank') < 0.45 && building.height > 5) {
       tanks.push({ x: cx, z: cz, y: building.height + 0.65 });
     }
-    if (signs >= 170) continue;
+    if (signs >= 320) continue;
     const near = nearestRoad(data.roads, cx, cz);
     if (!near || near.distance > 26 || near.distance < 4) continue;
-    if (hashCode(building.id + 'shop') > 0.55) continue;
+    if (!building.infill && hashCode(building.id + 'shop') > 0.55) continue;
     const dirx = near.x - cx, dirz = near.z - cz;
     const dl = Math.hypot(dirx, dirz) || 1;
     // Signboard on the road-facing wall, ~3.4 m up.

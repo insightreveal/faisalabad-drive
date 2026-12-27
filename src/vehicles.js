@@ -73,9 +73,11 @@ export function nameLabel(name) {
 export function buildVehicleMesh(model, colorHex) {
   const g = new THREE.Group();
   const L = model.length, W = model.width, H = model.height;
-  const paint = new THREE.MeshStandardMaterial({
-    color: colorHex ?? model.colors[0], metalness: 0.45, roughness: 0.38 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x16242e, metalness: 0.35, roughness: 0.2 });
+  const paint = new THREE.MeshPhysicalMaterial({
+    color: colorHex ?? model.colors[0], metalness: 0.25, roughness: 0.32,
+    clearcoat: 0.7, clearcoatRoughness: 0.25 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x1a2c38, metalness: 0.1,
+    roughness: 0.08, clearcoat: 1 });
   const black = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.9 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xc9d2d8, metalness: 0.85, roughness: 0.25 });
   const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
@@ -95,9 +97,14 @@ export function buildVehicleMesh(model, colorHex) {
     const tyre = new THREE.Mesh(new THREE.CylinderGeometry(r, r, r * 0.72, 18), black);
     tyre.rotation.z = Math.PI / 2;
     tyre.castShadow = true;
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.55, r * 0.76, 12), chrome);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.58, r * 0.58, r * 0.76, 16), chrome);
     hub.rotation.z = Math.PI / 2;
     pivot.add(tyre, hub);
+    for (let s = 0; s < 5; s++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(r * 0.8, r * 0.16, r * 0.95), black);
+      spoke.rotation.x = (s / 5) * Math.PI;
+      pivot.add(spoke);
+    }
     g.add(pivot);
     wheels.push({ pivot, tyre, hub, front, radius: r });
   };
@@ -138,12 +145,13 @@ export function buildVehicleMesh(model, colorHex) {
     const ride = model.lowered ? 0.26 : model.style === 'suv' || model.style === 'pickup' ? 0.46 : 0.34;
     const belt = ride + H * 0.42; // beltline height
     const profileMesh = (pts, width, mat) => {
-      const shape = new THREE.Shape();
-      shape.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], pts[i][1]);
+      // Smooth the silhouette through its control points (closed spline).
+      const curve = new THREE.SplineCurve(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+      const smooth = curve.getPoints(pts.length * 6);
+      const shape = new THREE.Shape(smooth);
       shape.closePath();
       const geo = new THREE.ExtrudeGeometry(shape, {
-        depth: width, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.035, bevelSegments: 2,
+        depth: width, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.055, bevelSegments: 3,
       });
       geo.rotateY(Math.PI / 2); // shape +x (front) -> world -z, depth -> width
       geo.translate(-width / 2, 0, 0);
@@ -214,10 +222,23 @@ export function buildVehicleMesh(model, colorHex) {
     } else {
       add(new THREE.BoxGeometry(W * 0.46, 0.2, 0.08), black, 0, belt - 0.18, -L / 2 - 0.04);
     }
-    add(new THREE.BoxGeometry(W * 0.26, 0.16, 0.08), headMat, -W * 0.35, belt - 0.12, -L / 2 - 0.04);
-    add(new THREE.BoxGeometry(W * 0.26, 0.16, 0.08), headMat, W * 0.35, belt - 0.12, -L / 2 - 0.04);
-    add(new THREE.BoxGeometry(W * 0.28, 0.15, 0.08), tailMat, -W * 0.34, belt - 0.1, L / 2 + 0.04);
-    add(new THREE.BoxGeometry(W * 0.28, 0.15, 0.08), tailMat, W * 0.34, belt - 0.1, L / 2 + 0.04);
+    for (const side of [-1, 1]) {
+      const head = add(new THREE.BoxGeometry(W * 0.3, 0.14, 0.09), headMat,
+        side * W * 0.34, belt - 0.12, -L / 2 - 0.04);
+      head.rotation.y = -side * 0.22; // swept-back headlights
+      const tail = add(new THREE.BoxGeometry(W * 0.32, 0.14, 0.09), tailMat,
+        side * W * 0.33, belt - 0.1, L / 2 + 0.04);
+      tail.rotation.y = side * 0.18;
+      // Chrome window surround along the beltline.
+      add(new THREE.BoxGeometry(0.03, 0.05, L * 0.52), chrome,
+        side * (W * 0.425), belt + 0.02, -L * 0.05);
+    }
+    add(new THREE.BoxGeometry(W * 0.36, 0.07, 0.06), tailMat, 0, belt - 0.1, L / 2 + 0.04);
+    add(new THREE.BoxGeometry(0.58, 0.17, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.5 }), 0, ride + 0.16, -L / 2 - 0.24);
+    const exhaust = add(new THREE.CylinderGeometry(0.045, 0.045, 0.22, 10), chrome,
+      -W * 0.32, ride - 0.02, L / 2 + 0.12);
+    exhaust.rotation.x = Math.PI / 2;
     add(new THREE.BoxGeometry(0.58, 0.17, 0.04),
       new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.5 }), 0, ride + 0.14, L / 2 + 0.23);
     const mirrorZ = model.style === 'pickup' ? -L * 0.3 : -L * 0.2;

@@ -3,12 +3,14 @@
 // drives on the left), stop for red lights and for obstacles ahead.
 // Pedestrians walk the sidewalks. Signals sit at major intersections.
 import * as THREE from 'three';
-import { buildRoadGraph, hashCode } from './city-data.js?v=20261228h';
-import { pickTrafficModel, buildVehicleMesh, nameLabel } from './vehicles.js?v=20261228h';
+import { buildRoadGraph, hashCode } from './city-data.js?v=20261228i';
+import { pickTrafficModel, buildVehicleMesh, nameLabel } from './vehicles.js?v=20261228i';
 
 const TRAFFIC_COUNT = 36;
 const PEDESTRIAN_COUNT = 56;
-const CLOTHES = [0xf2ede0, 0xd9cfb8, 0x9db4c8, 0x6b7f8f, 0x8a6f52, 0xe6e6e6, 0xb8c4b0, 0x746a5e, 0xa8b8d8, 0xcbb59a];
+const CLOTHES = [0xf2ede0, 0xd9cfb8, 0x9db4c8, 0x6b7f8f, 0x8a6f52, 0xe6e6e6, 0xb8c4b0, 0x746a5e,
+  0xa8b8d8, 0xcbb59a, 0x7a9e7e, 0xc48a9a, 0x5a7a9e, 0xd8b8d8, 0x9e6b4a, 0x4a6b5a];
+const SKIN = [0xb87a52, 0xc89878, 0xa86844, 0xd8a888, 0x9a5f3c];
 
 function headingOf(a, b) {
   return Math.atan2(b.x - a.x, -(b.z - a.z));
@@ -156,33 +158,52 @@ export function createLife(data, buildingIndex, playerPos) {
 
   // --- Pedestrians: articulated people (head, torso, swinging arms/legs) ---
   const pedMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xc89878, roughness: 0.8 });
+  const skinMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
   const makeInst = (geo, mat) => {
     const m = new THREE.InstancedMesh(geo, mat, PEDESTRIAN_COUNT);
     m.castShadow = true;
     group.add(m);
     return m;
   };
-  const pedTorso = makeInst(new THREE.CapsuleGeometry(0.24, 0.55, 3, 10), pedMat);
-  const pedHead = makeInst(new THREE.SphereGeometry(0.2, 14, 12), skinMat);
-  const pedCap = makeInst(new THREE.CylinderGeometry(0.21, 0.22, 0.12, 12), pedMat);
-  const pedArmL = makeInst(new THREE.CapsuleGeometry(0.075, 0.48, 3, 8), pedMat);
-  const pedArmR = makeInst(new THREE.CapsuleGeometry(0.075, 0.48, 3, 8), pedMat);
-  const pedLegL = makeInst(new THREE.CapsuleGeometry(0.095, 0.55, 3, 8), pedMat);
-  const pedLegR = makeInst(new THREE.CapsuleGeometry(0.095, 0.55, 3, 8), pedMat);
+  // Kameez torso (tapered, wider at the hem), smaller head with hair,
+  // dupatta drape for some, shalwar legs, hands and shoes.
+  const pedTorso = makeInst(new THREE.CylinderGeometry(0.2, 0.31, 0.82, 12), pedMat);
+  const pedHead = makeInst(new THREE.SphereGeometry(0.16, 16, 14), skinMat);
+  const pedHair = makeInst(new THREE.SphereGeometry(0.168, 16, 10), pedMat);
+  const pedCap = makeInst(new THREE.CylinderGeometry(0.17, 0.18, 0.1, 12), pedMat);
+  const pedDupatta = makeInst(new THREE.CylinderGeometry(0.2, 0.36, 0.66, 12, 1, true), pedMat);
+  const pedArmL = makeInst(new THREE.CapsuleGeometry(0.065, 0.46, 3, 8), pedMat);
+  const pedArmR = makeInst(new THREE.CapsuleGeometry(0.065, 0.46, 3, 8), pedMat);
+  const pedHandL = makeInst(new THREE.SphereGeometry(0.065, 10, 8), skinMat);
+  const pedHandR = makeInst(new THREE.SphereGeometry(0.065, 10, 8), skinMat);
+  const pedLegL = makeInst(new THREE.CylinderGeometry(0.1, 0.135, 0.74, 10), pedMat);
+  const pedLegR = makeInst(new THREE.CylinderGeometry(0.1, 0.135, 0.74, 10), pedMat);
+  const pedShoeL = makeInst(new THREE.BoxGeometry(0.11, 0.07, 0.27), pedMat);
+  const pedShoeR = makeInst(new THREE.BoxGeometry(0.11, 0.07, 0.27), pedMat);
   const pedestrians = [];
   const colorObj = new THREE.Color();
   for (let i = 0; i < PEDESTRIAN_COUNT; i++) {
-    const cloth = CLOTHES[i % CLOTHES.length];
+    const variant = i % 10; // 0-5 men, 6-8 dupatta, 9 burqa
+    const cloth = variant === 9 ? 0x1c1c20 : CLOTHES[(i * 7) % CLOTHES.length];
+    const skin = SKIN[i % SKIN.length];
     pedTorso.setColorAt(i, colorObj.setHex(cloth));
     pedArmL.setColorAt(i, colorObj.setHex(cloth));
     pedArmR.setColorAt(i, colorObj.setHex(cloth));
-    pedLegL.setColorAt(i, colorObj.setHex(i % 3 ? 0xf0ead8 : cloth)); // shalwar
-    pedLegR.setColorAt(i, colorObj.setHex(i % 3 ? 0xf0ead8 : cloth));
+    pedLegL.setColorAt(i, colorObj.setHex(variant >= 6 ? cloth : (i % 3 ? 0xf0ead8 : cloth)));
+    pedLegR.setColorAt(i, colorObj.setHex(variant >= 6 ? cloth : (i % 3 ? 0xf0ead8 : cloth)));
     pedCap.setColorAt(i, colorObj.setHex(i % 4 ? cloth : 0xffffff));
+    pedHair.setColorAt(i, colorObj.setHex(variant >= 6 ? cloth : 0x1a1410));
+    pedDupatta.setColorAt(i, colorObj.setHex(
+      variant === 9 ? 0x1c1c20 : CLOTHES[(i * 3 + 5) % CLOTHES.length]));
+    pedHead.setColorAt(i, colorObj.setHex(skin));
+    pedHandL.setColorAt(i, colorObj.setHex(skin));
+    pedHandR.setColorAt(i, colorObj.setHex(skin));
+    pedShoeL.setColorAt(i, colorObj.setHex(i % 2 ? 0x2a2018 : 0x4a3420));
+    pedShoeR.setColorAt(i, colorObj.setHex(i % 2 ? 0x2a2018 : 0x4a3420));
     const agent = { fromId: null, toId: null, road: null, t: 0, speed: 1.15 + Math.random() * 0.7,
       heading: 0, side: Math.random() > 0.5 ? 1 : -1, phase: Math.random() * Math.PI * 2,
-      x: 0, z: 0, scale: 0.92 + Math.random() * 0.16, cap: i % 3 !== 0 };
+      x: 0, z: 0, scale: i % 11 === 0 ? 0.72 : 0.9 + Math.random() * 0.15,
+      cap: variant < 6 && i % 3 !== 0, dupatta: variant >= 6 };
     const edge = randomEdgeNear(playerPos, 10, 330, null);
     if (edge) {
       agent.fromId = edge.from.id; agent.toId = edge.to.id; agent.road = edge.road;
@@ -190,7 +211,7 @@ export function createLife(data, buildingIndex, playerPos) {
     }
     pedestrians.push(agent);
   }
-  for (const m of [pedTorso, pedArmL, pedArmR, pedLegL, pedLegR, pedCap]) {
+  for (const m of [pedTorso, pedArmL, pedArmR, pedLegL, pedLegR, pedCap, pedHair, pedDupatta, pedHead, pedHandL, pedHandR, pedShoeL, pedShoeR]) {
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
   }
   const dummy = new THREE.Object3D();
@@ -288,16 +309,22 @@ export function createLife(data, buildingIndex, playerPos) {
       const walk = timeSec * 7.5 * agent.speed + agent.phase;
       const bob = Math.abs(Math.sin(walk)) * 0.05;
       const swing = Math.sin(walk) * 0.55;
-      setPart(pedTorso, i, p2.x, p2.z, p2.heading, 0, 1.08 + bob, 0, Math.sin(walk) * 0.04, s);
-      setPart(pedHead, i, p2.x, p2.z, p2.heading, 0, 1.66 + bob, 0, 0, s);
-      setPart(pedCap, i, p2.x, p2.z, p2.heading, 0, agent.cap ? 1.84 + bob : -2, 0, 0, s);
-      // Arms swing opposite to the same-side leg.
-      setPart(pedArmL, i, p2.x, p2.z, p2.heading, -0.32, 1.14 + bob, Math.sin(-swing) * 0.3, -swing, s);
-      setPart(pedArmR, i, p2.x, p2.z, p2.heading, 0.32, 1.14 + bob, Math.sin(swing) * 0.3, swing, s);
-      setPart(pedLegL, i, p2.x, p2.z, p2.heading, -0.13, 0.48 + bob * 0.4, Math.sin(swing) * 0.34, swing, s);
-      setPart(pedLegR, i, p2.x, p2.z, p2.heading, 0.13, 0.48 + bob * 0.4, Math.sin(-swing) * 0.34, -swing, s);
+      setPart(pedTorso, i, p2.x, p2.z, p2.heading, 0, 1.02 + bob, 0, Math.sin(walk) * 0.04, s);
+      setPart(pedHead, i, p2.x, p2.z, p2.heading, 0, 1.6 + bob, 0, 0, s);
+      setPart(pedHair, i, p2.x, p2.z, p2.heading, 0, 1.66 + bob, 0.035, 0, s);
+      setPart(pedCap, i, p2.x, p2.z, p2.heading, 0, agent.cap ? 1.76 + bob : -2, 0, 0, s);
+      setPart(pedDupatta, i, p2.x, p2.z, p2.heading, 0, agent.dupatta ? 1.38 + bob : -2, 0.02, 0, s);
+      // Arms swing opposite to the same-side leg; hands at the sleeve ends.
+      setPart(pedArmL, i, p2.x, p2.z, p2.heading, -0.3, 1.08 + bob, Math.sin(-swing) * 0.3, -swing, s);
+      setPart(pedArmR, i, p2.x, p2.z, p2.heading, 0.3, 1.08 + bob, Math.sin(swing) * 0.3, swing, s);
+      setPart(pedHandL, i, p2.x, p2.z, p2.heading, -0.3, 0.76 + bob, Math.sin(-swing) * 0.55, 0, s);
+      setPart(pedHandR, i, p2.x, p2.z, p2.heading, 0.3, 0.76 + bob, Math.sin(swing) * 0.55, 0, s);
+      setPart(pedLegL, i, p2.x, p2.z, p2.heading, -0.13, 0.4 + bob * 0.4, Math.sin(swing) * 0.32, swing, s);
+      setPart(pedLegR, i, p2.x, p2.z, p2.heading, 0.13, 0.4 + bob * 0.4, Math.sin(-swing) * 0.32, -swing, s);
+      setPart(pedShoeL, i, p2.x, p2.z, p2.heading, -0.13, 0.045, Math.sin(swing) * 0.58 - 0.05, 0, s);
+      setPart(pedShoeR, i, p2.x, p2.z, p2.heading, 0.13, 0.045, Math.sin(-swing) * 0.58 - 0.05, 0, s);
     });
-    for (const m of [pedTorso, pedHead, pedCap, pedArmL, pedArmR, pedLegL, pedLegR]) {
+    for (const m of [pedTorso, pedHead, pedHair, pedCap, pedDupatta, pedArmL, pedArmR, pedHandL, pedHandR, pedLegL, pedLegR, pedShoeL, pedShoeR]) {
       m.instanceMatrix.needsUpdate = true;
     }
   }
