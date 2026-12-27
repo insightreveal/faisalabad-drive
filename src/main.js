@@ -60,7 +60,7 @@ function canvasTexture(w, h, draw, repeat = true) {
   draw(c.getContext('2d'), w, h);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 16;
   if (repeat) { tex.wrapS = tex.wrapT = THREE.RepeatWrapping; }
   return tex;
 }
@@ -166,7 +166,7 @@ function tileBounds(x, y, z) {
   return { lngW, lngE, latN, latS };
 }
 async function loadSatellite(centerLat, centerLng) {
-  const z = 17, span = 2; // 5x5 tiles, ~1.3 km, ~1 m per pixel
+  const z = 18, span = 3; // 7x7 tiles, ~0.9 km, ~0.5 m per pixel (sharp)
   const center = tileXY(centerLat, centerLng, z);
   const size = (span * 2 + 1) * 256;
   const canvas = document.createElement('canvas');
@@ -201,7 +201,7 @@ async function loadSatellite(centerLat, centerLng) {
   const depth = sePos.z - nwPos.z;
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 16;
   if (satelliteMesh) {
     scene.remove(satelliteMesh);
     satelliteMesh.geometry.dispose();

@@ -146,7 +146,7 @@ export function createLife(data, buildingIndex, playerPos) {
       ? (r) => ['primary', 'secondary', 'tertiary'].includes(r.class)
       : (r) => r.width >= 6;
     agent.filter = filter;
-    const edge = randomEdgeNear(playerPos, 28, 430, filter);
+    const edge = randomEdgeNear(playerPos, 24, 320, filter);
     if (edge) {
       agent.fromId = edge.from.id; agent.toId = edge.to.id; agent.road = edge.road;
       agent.t = Math.random() * 20;
@@ -266,7 +266,7 @@ export function createLife(data, buildingIndex, playerPos) {
       agent.mesh.position.set(p2.x, 0.05, p2.z);
       agent.mesh.rotation.y = -p2.heading;
       const labelDist = Math.hypot(p2.x - player.x, p2.z - player.z);
-      agent.label.material.opacity = labelDist < 85 ? Math.max(0, 1 - labelDist / 85) : 0;
+      agent.label.material.opacity = labelDist < 60 ? 1 : labelDist < 120 ? 1 - (labelDist - 60) / 60 : 0;
     }
     // Pedestrians
     pedestrians.forEach((agent, i) => {
