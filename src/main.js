@@ -4,10 +4,10 @@
 // steering turns the car (the world does not rotate around a map sprite).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js';
-import { createLife } from './life.js';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js';
+import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228f';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228f';
+import { createLife } from './life.js?v=20261228f';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228f';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -60,7 +60,7 @@ function canvasTexture(w, h, draw, repeat = true) {
   draw(c.getContext('2d'), w, h);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
@@ -204,7 +204,7 @@ async function loadSatellite(centerLat, centerLng) {
   const depth = sePos.z - nwPos.z;
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
@@ -520,7 +520,7 @@ function addBuildingDetails(data) {
       const d = Math.hypot(poi.x - cx, poi.z - cz);
       if (d < poiDist) { poiDist = d; poiName = poi.name; }
     }
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.15, 0.18),
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.45, 0.18),
       signMatFor(poiName || SHOP_NAMES[Math.floor(hashCode(building.id) * SHOP_NAMES.length)]));
     const wallDist = Math.max(2.2, near.distance - near.width / 2 - 0.6);
     sign.position.set(cx + (dirx / dl) * wallDist, 3.5, cz + (dirz / dl) * wallDist);
@@ -626,7 +626,7 @@ function addPlaceLabels(data) {
     .slice(0, 70);
   for (const poi of pois) {
     const label = nameLabel(poi.name.slice(0, 34));
-    label.scale.set(7.5, 1.4, 1);
+    label.scale.set(9.5, 1.75, 1);
     label.position.set(poi.x, 15, poi.z);
     label.material.opacity = 0;
     cityGroup.add(label);
@@ -667,8 +667,8 @@ function addStreetLife(data) {
       const dx = (b.x - a.x) / segLen, dz = (b.z - a.z) / segLen;
       const heading = Math.atan2(dx, -dz);
       const roll = hashCode(road.id + 'park' + i);
-      if (parked < 46 && roll < 0.34) {
-        const side = roll < 0.17 ? 1 : -1;
+      if (parked < 70 && roll < 0.5) {
+        const side = roll < 0.25 ? 1 : -1;
         const off = road.width / 2 - 1.25;
         const px = (a.x + b.x) / 2 + (-dz) * off * side;
         const pz = (a.z + b.z) / 2 + dx * off * side;
@@ -683,7 +683,7 @@ function addStreetLife(data) {
             parked++;
           }
         }
-      } else if (stalls < 60 && roll > 0.82 && road.name) {
+      } else if (stalls < 80 && roll > 0.78 && road.name) {
         const side = roll > 0.91 ? 1 : -1;
         const off = road.width / 2 + 1.9;
         const px = (a.x + b.x) / 2 + (-dz) * off * side;

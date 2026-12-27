@@ -3,8 +3,8 @@
 // drives on the left), stop for red lights and for obstacles ahead.
 // Pedestrians walk the sidewalks. Signals sit at major intersections.
 import * as THREE from 'three';
-import { buildRoadGraph, hashCode } from './city-data.js';
-import { pickTrafficModel, buildVehicleMesh, nameLabel } from './vehicles.js';
+import { buildRoadGraph, hashCode } from './city-data.js?v=20261228f';
+import { pickTrafficModel, buildVehicleMesh, nameLabel } from './vehicles.js?v=20261228f';
 
 const TRAFFIC_COUNT = 36;
 const PEDESTRIAN_COUNT = 56;
