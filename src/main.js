@@ -4,10 +4,10 @@
 // steering turns the car (the world does not rotate around a map sprite).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228j';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228j';
-import { createLife } from './life.js?v=20261228j';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228j';
+import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228k';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228k';
+import { createLife } from './life.js?v=20261228k';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228k';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -665,15 +665,26 @@ const SHOP_NAMES = ['CHINIOT BAZAR', 'RAIL BAZAR', 'JHANG BAZAR', 'GOL BAZAR', '
   'GARMENTS', 'SWEETS', 'ELECTRONICS', 'GENERAL STORE'];
 const SHOP_COLORS = ['#b02020', '#2050a0', '#1e7a3c', '#c86a18', '#6b2a7a', '#0f6b7a'];
 function signTexture(name, bg) {
-  return canvasTexture(512, 96, (ctx, w, h) => {
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 5;
-    ctx.strokeRect(6, 6, w - 12, h - 12);
+  // Pakistani flex banner: bold gradient, big name, bottom strip.
+  return canvasTexture(1024, 192, (ctx, w, h) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, bg);
+    grad.addColorStop(1, '#101418');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#ffd23e'; ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 46px system-ui, Arial';
+    ctx.font = '900 74px system-ui, Arial';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(name, w / 2, h / 2 + 2);
-  });
+    const label = name.length > 26 ? name.slice(0, 26) : name;
+    ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 4;
+    ctx.fillText(label, w / 2, h / 2 - 18);
+    ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    ctx.fillStyle = '#d02020'; ctx.fillRect(14, h - 52, w - 28, 38);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.font = 'bold 30px system-ui, Arial';
+    ctx.fillText('FAISALABAD', w / 2, h - 32);
+  }, false);
 }
 function addBuildingDetails(data) {
   const signMatCache = new Map();
@@ -712,11 +723,11 @@ function addBuildingDetails(data) {
       const d = Math.hypot(poi.x - cx, poi.z - cz);
       if (d < poiDist) { poiDist = d; poiName = poi.name; }
     }
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.45, 0.18),
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(10.6, 2.0, 0.16),
       signMatFor(poiName || SHOP_NAMES[Math.floor(hashCode(building.id) * SHOP_NAMES.length)]));
     const wallDist = Math.max(2.2, near.distance - near.width / 2 - 0.6);
-    sign.position.set(cx + (dirx / dl) * wallDist, 3.5, cz + (dirz / dl) * wallDist);
-    sign.lookAt(near.x, 3.5, near.z);
+    sign.position.set(cx + (dirx / dl) * wallDist, 4.4, cz + (dirz / dl) * wallDist);
+    sign.lookAt(near.x, 4.4, near.z);
     cityGroup.add(sign);
     const awning = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.08, 1.7),
       awningMats[Math.floor(hashCode(building.id + 'aw') * awningMats.length)]);
@@ -770,19 +781,57 @@ function addTreesAndLights(data) {
   }
   const dummy = new THREE.Object3D();
   if (treeSpots.length) {
-    const trunk = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.14, 0.2, 2.4, 6),
-      new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 1 }), treeSpots.length);
-    const crown = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(1.9, 1),
-      new THREE.MeshStandardMaterial({ color: 0x4e7d3a, roughness: 1, flatShading: true }), treeSpots.length);
-    treeSpots.forEach((t, i) => {
-      dummy.position.set(t.x, 1.2 * t.s, t.z); dummy.scale.setScalar(t.s); dummy.rotation.set(0, i, 0);
-      dummy.updateMatrix(); trunk.setMatrixAt(i, dummy.matrix);
-      dummy.position.y = (2.4 + 1.5) * t.s; dummy.updateMatrix(); crown.setMatrixAt(i, dummy.matrix);
+    // Natural trees: tapered trunk, angled branches, clustered foliage
+    // blobs in varied greens — three variants, instanced.
+    const colored = (geo, hex) => {
+      const c = new THREE.Color(hex);
+      const n = geo.attributes.position.count;
+      const arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+      geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      return geo;
+    };
+    const GREENS = [0x3f7031, 0x4e7d3a, 0x5c8a42, 0x35652c, 0x6b9a4a];
+    const makeTree = (seed) => {
+      const parts = [];
+      const trunk = new THREE.CylinderGeometry(0.13, 0.24, 2.6, 7);
+      trunk.translate(0, 1.3, 0);
+      parts.push(colored(trunk, 0x5d4128));
+      for (let b = 0; b < 4; b++) {
+        const ang = seed + b * 1.7;
+        const branch = new THREE.CylinderGeometry(0.05, 0.09, 1.5, 5);
+        branch.translate(0, 0.75, 0);
+        branch.rotateZ(0.65);
+        branch.rotateY(ang);
+        branch.translate(0, 2.3, 0);
+        parts.push(colored(branch, 0x5d4128));
+      }
+      const blobs = [[0, 4.3, 0, 1.75], [1.15, 3.7, 0.4, 1.25], [-1.1, 3.8, -0.3, 1.3],
+        [0.4, 3.5, 1.05, 1.15], [-0.45, 3.6, -1.0, 1.2], [0.15, 5.0, -0.2, 1.25]];
+      blobs.forEach(([x, y, z, r], i) => {
+        const blob = new THREE.IcosahedronGeometry(r, 1);
+        blob.scale(1, 0.82, 1);
+        blob.translate(x, y, z);
+        parts.push(colored(blob, GREENS[(i + seed) % GREENS.length]));
+      });
+      return mergeGeometries(parts);
+    };
+    const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
+    const variants = [makeTree(0), makeTree(2), makeTree(4)];
+    variants.forEach((geo, v) => {
+      const spots = treeSpots.filter((_, i) => i % 3 === v);
+      if (!spots.length) return;
+      const inst = new THREE.InstancedMesh(geo, treeMat, spots.length);
+      spots.forEach((t, i) => {
+        dummy.position.set(t.x, 0, t.z);
+        dummy.scale.set(t.s, t.s * (0.9 + (i % 5) * 0.07), t.s);
+        dummy.rotation.set(0, i * 2.4, 0);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      });
+      inst.castShadow = true;
+      cityGroup.add(inst);
     });
-    trunk.castShadow = crown.castShadow = true;
-    cityGroup.add(trunk, crown);
   }
   if (lightSpots.length) {
     const pole = new THREE.InstancedMesh(
@@ -812,18 +861,8 @@ function addTreesAndLights(data) {
 let poiLabels = [];
 function addPlaceLabels(data) {
   poiLabels = [];
-  const pois = [...(data.pois || [])]
-    .filter((poi) => Math.hypot(poi.x, poi.z) < 800)
-    .sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))
-    .slice(0, 70);
-  for (const poi of pois) {
-    const label = nameLabel(poi.name.slice(0, 34));
-    label.scale.set(9.5, 1.75, 1);
-    label.position.set(poi.x, 15, poi.z);
-    label.material.opacity = 0;
-    cityGroup.add(label);
-    poiLabels.push({ label, x: poi.x, z: poi.z });
-  }
+  // No floating popup labels: place names live on flex banners
+  // fixed to the buildings themselves (see addBuildingDetails).
   // Road signs where named major roads meet.
   const graph = buildRoadGraph(data.roads.filter((r) => r.drivable));
   let signs = 0;
