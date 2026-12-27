@@ -60,7 +60,10 @@ function canvasTexture(w, h, draw, repeat = true) {
   draw(c.getContext('2d'), w, h);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 16;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
   if (repeat) { tex.wrapS = tex.wrapT = THREE.RepeatWrapping; }
   return tex;
 }
@@ -201,7 +204,10 @@ async function loadSatellite(centerLat, centerLng) {
   const depth = sePos.z - nwPos.z;
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 16;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
   if (satelliteMesh) {
     scene.remove(satelliteMesh);
     satelliteMesh.geometry.dispose();
