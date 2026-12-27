@@ -2,18 +2,19 @@
 
 ## Current playable foundation
 
-The root `index.html` is the current playable build: a browser prototype using a
-real OpenStreetMap-based map style (MapLibre GL + OpenFreeMap tiles), starting at
-Ghanta Ghar, with keyboard and mobile touch controls, a 3D building layer where mapped
-data is available, vehicle physics (engine taper, drag, brake/reverse,
-handbrake drift, speed-sensitive steering) and collision against real OSM
-building footprints streamed around the car.
+The root `index.html` is the main 3D game: a Three.js chase-camera driving
+experience built from real OpenStreetMap data streamed from the OSM API in
+~2.3 km chunks. Roads are rendered as asphalt ribbons with lane markings,
+buildings are extruded footprints with facades, and the car drives on the
+road with buildings on both sides. It includes vehicle physics (engine
+taper, drag, brake/reverse, handbrake drift, speed-sensitive steering),
+building collision, off-road resistance, a heading-up minimap, three camera
+modes, trees, streetlights and a Ghanta Ghar landmark.
 
-A second, experimental Three.js prototype lives in
-`prototypes/three-openworld/`. It loads real OpenStreetMap road geometry and
-building footprints at runtime through the Overpass API and extrudes them in 3D.
-It is kept as the foundation for a future fully 3D city renderer; it is not the
-main entry point.
+Earlier prototypes are preserved separately and are not the main entry point:
+`prototypes/three-openworld/` (first Three.js/Overpass experiment) and
+`prototypes/maplibre-2d/` (legacy top-down map build — replaced after user
+feedback that the map rotated instead of the car turning).
 
 Neither build is a finished open-world driving game yet.
 

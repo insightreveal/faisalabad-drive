@@ -1,8 +1,8 @@
 # Faisalabad Drive
 
-A browser-based open-world driving prototype set in **Faisalabad, Pakistan**,
-built on real **OpenStreetMap** data. Drive from Ghanta Ghar through the real
-mapped street network, with 3D buildings where mapped data is available.
+A 3D open-world driving game set in **Faisalabad, Pakistan**, built from real
+**OpenStreetMap** roads and buildings. Drive from Ghanta Ghar with a chase
+camera — car on the road, buildings on both sides, steering turns the car.
 
 This is the foundation of a realistic 3D open-world Faisalabad driving
 simulator, structured for continuous development.
@@ -22,6 +22,7 @@ Best on desktop Chrome or Edge. Internet is required for live map data.
 | `A` `D` / `←` `→` | Steer |
 | `Space` | Handbrake / drift |
 | `R` | Reset to Ghanta Ghar |
+| `C` | Camera: chase / close / hood |
 | `Esc` | Pause / resume |
 | Mouse drag / scroll | Rotate map / zoom |
 | Touch buttons | Drive on mobile |
@@ -30,7 +31,8 @@ Best on desktop Chrome or Edge. Internet is required for live map data.
 
 | Path | What it is |
 | --- | --- |
-| `index.html` + `src/main.js` + `src/style.css` | Current playable build — MapLibre GL over OpenFreeMap/OpenStreetMap tiles, 3D building layer, chase-camera driving from Ghanta Ghar |
+| `index.html` + `src/main.js` + `src/style.css` | **Main 3D game** — Three.js chase-camera driving on real OSM roads/buildings streamed from the OSM API, minimap, day lighting and shadows |
+| `src/city-data.js` | OSM XML parser + projection + nearest-road logic (unit-tested) |
 | `src/physics.js` | Vehicle physics (engine taper, drag, brake/reverse, handbrake drift, speed-sensitive steering) and building collision against real OSM footprints — pure functions, unit-tested |
 | `tests/physics.test.mjs` | Physics + collision tests — run with `node tests/physics.test.mjs` |
 | `prototypes/three-openworld/` + `src/three-openworld/` | Experimental Three.js renderer — loads real OSM roads and building footprints via the Overpass API and extrudes them in 3D |
@@ -39,8 +41,10 @@ Best on desktop Chrome or Edge. Internet is required for live map data.
 | `data/overpass_queries.txt` | Overpass API query templates for boundary, roads, buildings, POIs, parks and water |
 | `LICENSE-NOTICE.txt` | Map data licence notice |
 
-There is one main entry point (`index.html`). The Three.js build is kept as a
-clearly separated prototype so the two renderers never conflict.
+There is one main entry point (`index.html`, the 3D game). Earlier builds are
+kept as clearly separated prototypes: `prototypes/three-openworld/` (first
+Three.js/Overpass experiment) and `prototypes/maplibre-2d/` (legacy top-down
+map build, replaced because the map rotated instead of the car).
 
 ## Run locally
 
@@ -66,7 +70,8 @@ Pushing to `main` updates the live URL above.
 - This is an early playable prototype, not a finished simulator: traffic AI,
   pedestrians, missions and interiors are future work (see
   `docs/ROADMAP.md`). Building collision is active against real mapped OSM
-  footprints streamed around the car; unmapped buildings cannot collide.
+  footprints; unmapped buildings cannot collide. City data streams in
+  ~2.3 km chunks from the OSM API as you drive.
 - The Municipal Corporation boundary is **not yet verified**. Do not treat any
   OSM feature named "Faisalabad" as the legal MC boundary until the checks in
   `docs/BOUNDARY_VERIFICATION.md` are complete.

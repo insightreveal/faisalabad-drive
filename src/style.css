@@ -1,25 +1,43 @@
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;color:#eef6f8;font:14px system-ui,Arial}#map{position:absolute;inset:0}
-.top{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;gap:10px;pointer-events:none}
-.panel{background:#101b22e8;border:1px solid #ffffff27;border-radius:12px;padding:10px 13px;backdrop-filter:blur(8px);box-shadow:0 6px 24px #0005}
-.brand{font-weight:900;letter-spacing:1px}.sub{font-size:10px;color:#a8bbc3;margin-top:3px}
-.stats{display:flex;gap:18px;font-variant-numeric:tabular-nums}.stats small{display:block;color:#9eb3bd;font-size:10px}.stats b{font-size:17px}
-#side{position:absolute;left:14px;top:88px;width:230px;pointer-events:none;line-height:1.55}
-#side .panel{pointer-events:auto}.muted{color:#a7bac3;font-size:11px}
-#car{position:absolute;left:50%;top:54%;width:32px;height:60px;transform:translate(-50%,-50%);z-index:4;pointer-events:none;filter:drop-shadow(0 5px 5px #0009)}
-#car svg{width:100%;height:100%;overflow:visible}
-#car .shell{fill:#1679c7;stroke:#d9f1ff;stroke-width:1.4}#car .glass{fill:#173744;stroke:#8cb9c9;stroke-width:1}#car .lamp{fill:#fff0b5}
-#maplabel{position:absolute;right:14px;bottom:14px;max-width:230px;font-size:10px;color:#d4e0e5}
-#start{position:absolute;inset:0;background:linear-gradient(120deg,#07141beF,#0a1a22e8);display:grid;place-items:center;z-index:10;padding:18px}
-.card{width:min(560px,100%);background:#152630;border:1px solid #ffffff2a;border-radius:20px;padding:26px;box-shadow:0 20px 70px #0008}
-h1{font-size:30px;line-height:1.1;margin:8px 0 12px}.eyebrow{font-size:11px;font-weight:900;letter-spacing:1.5px;color:#64e0ad}
-p{color:#c0d0d6;line-height:1.55}.notice{font-size:11px;color:#f6d58a;background:#59431e66;padding:10px;border-radius:8px}
-button{border:0;border-radius:9px;padding:12px 18px;background:#1eb27d;color:#062016;font-weight:900;cursor:pointer}
-#startbtn{width:100%;margin-top:14px;font-size:15px}
-#toast{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);background:#101b22e8;padding:9px 14px;border:1px solid #ffffff25;border-radius:10px;color:#d8e6eb;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none}
-#pause{position:absolute;right:14px;top:82px}
-#mobile{display:none;position:absolute;bottom:20px;left:15px;right:15px;justify-content:space-between;pointer-events:none}
-#mobile button{pointer-events:auto;background:#10232ddd;color:white;border:1px solid #ffffff33;width:58px;height:52px;padding:0}
-@media(max-width:700px){#side{top:auto;bottom:95px;width:190px}#mobile{display:flex}.stats{gap:9px}.stats b{font-size:14px}.brand{font-size:12px}.sub{font-size:9px}}
-
-#car.shake svg{animation:carshake .35s ease-in-out}
-@keyframes carshake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px) rotate(-2deg)}55%{transform:translateX(4px) rotate(2deg)}80%{transform:translateX(-2px)}}
+*{box-sizing:border-box}
+html,body,#game{margin:0;width:100%;height:100%;overflow:hidden;background:#87b5cc;color:#eef5f7;font:14px system-ui,Arial,sans-serif}
+canvas{display:block}
+.hidden{display:none!important}
+.panel{position:fixed;background:rgba(13,24,32,.82);border:1px solid rgba(255,255,255,.16);border-radius:12px;backdrop-filter:blur(8px);box-shadow:0 6px 25px rgba(0,0,0,.35);padding:10px 14px;z-index:4}
+#brand{top:14px;left:14px;display:flex;flex-direction:column;gap:2px;max-width:280px}
+#brand strong{letter-spacing:1px;font-size:15px}
+#roadname{color:#63e0ad;font-weight:700;font-size:13px}
+.muted{color:#a8bac2;font-size:11px}
+.small{font-size:11px;margin-top:10px}
+#speedo{top:14px;right:14px;display:flex;gap:20px}
+#speedo small{display:block;font-size:10px;color:#a8bac2;letter-spacing:1px}
+#speedo b{font-size:19px;font-variant-numeric:tabular-nums}
+#speedo b i{font-style:normal;font-size:11px;color:#a8bac2}
+#minimap-wrap{left:14px;bottom:14px;padding:7px;width:194px;height:194px}
+#minimap{width:180px;height:180px;border-radius:8px;background:#16232b}
+#minimap-wrap span{position:absolute;top:10px;left:50%;transform:translateX(-50%);font-size:10px;font-weight:900;color:#fff;text-shadow:0 1px 3px #000}
+#controls-hint{right:14px;bottom:14px;font-size:11px;line-height:1.6;color:#c5d3d8;text-align:right}
+.panel-btn{position:fixed;right:14px;top:86px;z-index:4;border:1px solid rgba(255,255,255,.2);background:rgba(13,24,32,.82);color:#fff;border-radius:9px;padding:8px 14px;font-weight:800;cursor:pointer}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:rgba(13,24,32,.9);padding:9px 16px;border:1px solid rgba(255,255,255,.2);border-radius:10px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:6}
+#mobile{display:none}
+#start{position:fixed;inset:0;background:linear-gradient(160deg,rgba(6,18,26,.55),rgba(6,18,26,.88));display:grid;place-items:center;z-index:10;padding:18px}
+.card{width:min(560px,100%);background:rgba(18,34,44,.96);border:1px solid rgba(255,255,255,.16);border-radius:20px;padding:28px;box-shadow:0 20px 70px rgba(0,0,0,.55)}
+.card h1{font-size:34px;line-height:1.05;margin:8px 0 12px}
+.eyebrow{font-size:11px;font-weight:900;letter-spacing:1.6px;color:#63e0ad}
+.card p{color:#c6d4da;line-height:1.6;margin:0 0 14px}
+.notice{font-size:12px;line-height:1.55;color:#f6d58a;background:rgba(89,67,30,.4);padding:10px 12px;border-radius:9px;margin-bottom:16px}
+#loadbar-wrap{height:8px;background:rgba(255,255,255,.12);border-radius:99px;overflow:hidden}
+#loadbar{height:100%;width:8%;background:#1eb27d;border-radius:99px;transition:width .4s ease}
+#loadstatus{font-size:12px;color:#a8bac2;margin:8px 0 14px;min-height:16px}
+#startbtn{width:100%;border:0;border-radius:10px;padding:14px;background:#1eb27d;color:#062016;font-weight:900;font-size:16px;cursor:pointer;letter-spacing:.5px}
+#startbtn:disabled{background:#3a4a52;color:#93a5ad;cursor:wait}
+@media(max-width:760px){
+  #controls-hint{display:none}
+  #brand{max-width:190px}#brand strong{font-size:12px}
+  #speedo{gap:11px;padding:8px 10px}#speedo b{font-size:15px}
+  #minimap-wrap{width:124px;height:124px;bottom:96px}
+  #minimap{width:110px;height:110px}
+  #mobile{position:fixed;left:14px;right:14px;bottom:16px;display:flex;justify-content:space-between;z-index:5;pointer-events:none}
+  .touch-group{display:flex;gap:10px}
+  #mobile button{pointer-events:auto;width:62px;height:58px;border-radius:14px;border:1px solid rgba(255,255,255,.3);background:rgba(13,24,32,.75);color:#fff;font-size:20px}
+  .card h1{font-size:27px}
+}

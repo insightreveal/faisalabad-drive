@@ -1,265 +1,742 @@
-import {
-  createVehicleState,
-  stepVehicle,
-  BuildingIndex,
-  resolveMove,
-} from './physics.js';
+// Faisalabad Drive — 3D open-world engine.
+// Real OpenStreetMap roads/buildings (OSM API) rendered in Three.js with a
+// chase camera: the car drives on the road, buildings stand on both sides,
+// steering turns the car (the world does not rotate around a map sprite).
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createVehicleState, stepVehicle, BuildingIndex, resolveMove } from './physics.js';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode } from './city-data.js';
 
-const start = { lng: 73.0790, lat: 31.4180 }; // Ghanta Ghar
-const map = new maplibregl.Map({
-  container: 'map',
-  style: 'https://tiles.openfreemap.org/styles/liberty',
-  center: [start.lng, start.lat],
-  zoom: 15.7,
-  pitch: 62,
-  bearing: 0,
-  antialias: true,
-  interactive: true,
-  attributionControl: true,
+const $ = (s) => document.querySelector(s);
+const params = new URLSearchParams(location.search);
+
+// ---------- Renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+$('#game').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8fc3dd);
+scene.fog = new THREE.Fog(0xa8c8d8, 220, 1400);
+
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 4000);
+camera.position.set(0, 8, 18);
+
+scene.add(new THREE.HemisphereLight(0xd8ecff, 0x8a7f63, 1.15));
+const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -90; sun.shadow.camera.right = 90;
+sun.shadow.camera.top = 90; sun.shadow.camera.bottom = -90;
+sun.shadow.camera.near = 10; sun.shadow.camera.far = 600;
+sun.shadow.bias = -0.0004;
+scene.add(sun);
+scene.add(sun.target);
+
+// Sky dome with a simple vertical gradient.
+{
+  const skyGeo = new THREE.SphereGeometry(3000, 24, 12);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color(0x5ea9d6) }, bottom: { value: new THREE.Color(0xdceef2) } },
+    vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h=clamp(normalize(vP).y*1.6+0.25,0.0,1.0); gl_FragColor=vec4(mix(bottom,top,h),1.0); }',
+  });
+  scene.add(new THREE.Mesh(skyGeo, skyMat));
+}
+
+// ---------- Procedural textures ----------
+function canvasTexture(w, h, draw, repeat = true) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  if (repeat) { tex.wrapS = tex.wrapT = THREE.RepeatWrapping; }
+  return tex;
+}
+const noise = (ctx, w, h, n, colors, size = 2) => {
+  for (let i = 0; i < n; i++) {
+    ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
+    ctx.fillRect(Math.random() * w, Math.random() * h, size, size);
+  }
+};
+const asphaltTex = canvasTexture(256, 256, (ctx, w, h) => {
+  ctx.fillStyle = '#33373b'; ctx.fillRect(0, 0, w, h);
+  noise(ctx, w, h, 2600, ['#3a3f44', '#2c3034', '#41464c', '#2a2e32']);
 });
-map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left');
+const roadTex = canvasTexture(256, 256, (ctx, w, h) => {
+  ctx.fillStyle = '#34383d'; ctx.fillRect(0, 0, w, h);
+  noise(ctx, w, h, 2600, ['#3b4046', '#2d3136', '#42474e']);
+  ctx.fillStyle = 'rgba(240,240,235,0.85)';
+  ctx.fillRect(7, 0, 5, h); ctx.fillRect(w - 12, 0, 5, h); // edge lines
+  ctx.fillStyle = 'rgba(245,220,120,0.95)';
+  ctx.fillRect(w / 2 - 3, 12, 6, 104); // centre dash (v repeats every ~7 m)
+});
+const sidewalkTex = canvasTexture(128, 128, (ctx, w, h) => {
+  ctx.fillStyle = '#a49c8d'; ctx.fillRect(0, 0, w, h);
+  noise(ctx, w, h, 900, ['#aca393', '#9b9484', '#b3ab9b']);
+  ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 2;
+  ctx.strokeRect(0, 0, w, h);
+});
+const groundTex = canvasTexture(256, 256, (ctx, w, h) => {
+  ctx.fillStyle = '#96917f'; ctx.fillRect(0, 0, w, h);
+  noise(ctx, w, h, 3200, ['#9e9987', '#8d8875', '#a5a08d', '#918c78'], 3);
+});
+groundTex.repeat.set(220, 220);
+const facadeTex = canvasTexture(256, 256, (ctx, w, h) => {
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h);
+  noise(ctx, w, h, 700, ['#f4f1ea', '#e9e4d8', '#efe9dd'], 3);
+  // Window grid: one texture tile = ~12 m wide, ~12 m tall (4 floors).
+  for (let floor = 0; floor < 4; floor++) {
+    for (let col = 0; col < 4; col++) {
+      const x = 18 + col * 60, y = 16 + floor * 62;
+      const lit = Math.random() < 0.16;
+      ctx.fillStyle = lit ? '#ffe9b0' : '#33424e';
+      ctx.fillRect(x, y, 34, 40);
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillRect(x, y, 34, 7);
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.strokeRect(x, y, 34, 40);
+    }
+  }
+});
 
+// ---------- Ground ----------
+{
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(6000, 6000),
+    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.08;
+  ground.receiveShadow = true;
+  scene.add(ground);
+}
+
+// ---------- City geometry ----------
+const BUILDING_COLORS = [0xd8c6a5, 0xcbb693, 0xe2d7c0, 0xc4a882, 0xb8b2a4, 0xd3b48f, 0xe8e0cc, 0xbf9d7a, 0xcac0aa, 0xdcc9ae];
+const cityGroup = new THREE.Group();
+scene.add(cityGroup);
+let cityData = { roads: [], buildings: [], areas: [] };
+let buildingIndex = new BuildingIndex();
+let cityCenter = { lat: ORIGIN.lat, lng: ORIGIN.lng };
+let cityLoading = false;
+
+// Flat ribbon along a polyline (road surface / sidewalk).
+function ribbonGeometry(points, width, y, vScale = 7) {
+  const pos = [], uv = [], idx = [];
+  let dist = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(points.length - 1, i + 1)];
+    let dx = next.x - prev.x, dz = next.z - prev.z;
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len; dz /= len;
+    if (i > 0) dist += Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z);
+    const nx = -dz * (width / 2), nz = dx * (width / 2);
+    pos.push(p.x - nx, y, p.z - nz, p.x + nx, y, p.z + nz);
+    uv.push(0, dist / vScale, 1, dist / vScale);
+    if (i > 0) {
+      const a = (i - 1) * 2;
+      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function flatPolygonGeometry(points, y) {
+  const shape = new THREE.Shape();
+  shape.moveTo(points[0].x, points[0].z);
+  for (let i = 1; i < points.length; i++) shape.lineTo(points[i].x, points[i].z);
+  const geo = new THREE.ShapeGeometry(shape);
+  geo.rotateX(Math.PI / 2); // shape (x, z) -> world (x, 0, z), facing down
+  geo.translate(0, y, 0);
+  return geo;
+}
+
+function buildingGeometry(building) {
+  const pts = building.points;
+  if (pts.length < 3) return null;
+  const shape = new THREE.Shape();
+  shape.moveTo(pts[0].x, pts[0].z);
+  for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i].x, pts[i].z);
+  shape.closePath();
+  let geo;
+  try {
+    geo = new THREE.ExtrudeGeometry(shape, { depth: building.height, bevelEnabled: false });
+  } catch { return null; }
+  geo.rotateX(Math.PI / 2);
+  geo.translate(0, building.height, 0);
+  // Scale UVs so the facade texture reads as ~12 m tiles. ExtrudeGeometry
+  // UVs are in shape coordinates (metres), so divide by tile size.
+  const uvAttr = geo.getAttribute('uv');
+  for (let i = 0; i < uvAttr.count; i++) {
+    uvAttr.setXY(i, uvAttr.getX(i) / 12, uvAttr.getY(i) / 12);
+  }
+  return geo;
+}
+
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material && obj.material._own) obj.material.dispose();
+  });
+  group.clear();
+}
+
+function buildCity(data) {
+  disposeGroup(cityGroup);
+  cityData = data;
+  buildingIndex = new BuildingIndex();
+  for (const b of data.buildings) buildingIndex.addBuilding(b.ring);
+
+  // Areas (water / parks / landuse) under everything else.
+  const areaMats = {
+    water: new THREE.MeshStandardMaterial({ color: 0x3d7ea6, roughness: 0.35, side: THREE.DoubleSide }),
+    park: new THREE.MeshStandardMaterial({ color: 0x6f9e57, roughness: 1, side: THREE.DoubleSide }),
+    landuse: new THREE.MeshStandardMaterial({ color: 0xa8a28c, roughness: 1, side: THREE.DoubleSide }),
+  };
+  for (const kind of Object.keys(areaMats)) {
+    const geos = data.areas.filter((a) => a.kind === kind)
+      .map((a) => flatPolygonGeometry(a.points, 0.0)).filter(Boolean);
+    if (geos.length) {
+      const mesh = new THREE.Mesh(mergeGeometries(geos), areaMats[kind]);
+      mesh.receiveShadow = true;
+      cityGroup.add(mesh);
+    }
+  }
+
+  // Sidewalks first (wider, lighter), then asphalt with lane markings.
+  const sidewalkGeos = [], roadGeos = [], pathGeos = [];
+  for (const road of data.roads) {
+    if (road.points.length < 2) continue;
+    if (road.drivable) {
+      sidewalkGeos.push(ribbonGeometry(road.points, road.width + 3.2, 0.015, 4));
+      roadGeos.push(ribbonGeometry(road.points, road.width, 0.045, 7));
+    } else {
+      pathGeos.push(ribbonGeometry(road.points, road.width, 0.03, 4));
+    }
+  }
+  const addMerged = (geos, mat, shadow = true) => {
+    if (!geos.length) return;
+    const mesh = new THREE.Mesh(mergeGeometries(geos), mat);
+    mesh.receiveShadow = shadow;
+    cityGroup.add(mesh);
+    return mesh;
+  };
+  addMerged(sidewalkGeos, new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 1, side: THREE.DoubleSide }));
+  addMerged(roadGeos, new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.94, side: THREE.DoubleSide }));
+  addMerged(pathGeos, new THREE.MeshStandardMaterial({ color: 0xb5ab96, roughness: 1, side: THREE.DoubleSide }));
+
+  // Buildings merged by colour (facade texture tinted per colour).
+  const byColor = new Map();
+  for (const b of data.buildings) {
+    const geo = buildingGeometry(b);
+    if (!geo) continue;
+    const color = BUILDING_COLORS[Math.floor(hashCode(b.id) * BUILDING_COLORS.length)];
+    if (!byColor.has(color)) byColor.set(color, []);
+    byColor.get(color).push(geo);
+  }
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x8d8474, roughness: 1 });
+  for (const [color, geos] of byColor) {
+    const facadeMat = new THREE.MeshStandardMaterial({ map: facadeTex, color, roughness: 0.92 });
+    facadeMat._own = true;
+    const mesh = new THREE.Mesh(mergeGeometries(geos, true), [roofMat, facadeMat]);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    cityGroup.add(mesh);
+  }
+
+  addTreesAndLights(data);
+  addGhantaGhar();
+}
+
+// Trees + streetlights along roads, kept off the carriageway and out of
+// buildings. Instanced for performance.
+function addTreesAndLights(data) {
+  const treeSpots = [], lightSpots = [];
+  for (const road of data.roads) {
+    if (!road.drivable) continue;
+    const major = ['primary', 'secondary', 'tertiary', 'trunk'].includes(road.class);
+    let acc = hashCode(road.id) * 30;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const a = road.points[i], b = road.points[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+      acc += segLen;
+      const spacing = major ? 42 : 55;
+      if (acc < spacing) continue;
+      acc = 0;
+      const dx = (b.x - a.x) / (segLen || 1), dz = (b.z - a.z) / (segLen || 1);
+      const side = hashCode(road.id + i) > 0.5 ? 1 : -1;
+      const off = road.width / 2 + 2.6;
+      const tx = a.x + (-dz) * off * side, tz = a.z + dx * off * side;
+      const ll = unproject(tx, tz);
+      if (buildingIndex.collides(ll.lng, ll.lat, 0)) continue;
+      if (major && lightSpots.length < 260) lightSpots.push({ x: tx, z: tz });
+      else if (treeSpots.length < 420) treeSpots.push({ x: tx, z: tz, s: 0.8 + hashCode(road.id + 't' + i) * 0.7 });
+    }
+  }
+  const dummy = new THREE.Object3D();
+  if (treeSpots.length) {
+    const trunk = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.14, 0.2, 2.4, 6),
+      new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 1 }), treeSpots.length);
+    const crown = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(1.9, 1),
+      new THREE.MeshStandardMaterial({ color: 0x4e7d3a, roughness: 1, flatShading: true }), treeSpots.length);
+    treeSpots.forEach((t, i) => {
+      dummy.position.set(t.x, 1.2 * t.s, t.z); dummy.scale.setScalar(t.s); dummy.rotation.set(0, i, 0);
+      dummy.updateMatrix(); trunk.setMatrixAt(i, dummy.matrix);
+      dummy.position.y = (2.4 + 1.5) * t.s; dummy.updateMatrix(); crown.setMatrixAt(i, dummy.matrix);
+    });
+    trunk.castShadow = crown.castShadow = true;
+    cityGroup.add(trunk, crown);
+  }
+  if (lightSpots.length) {
+    const pole = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.09, 0.12, 6.5, 6),
+      new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.6, metalness: 0.5 }), lightSpots.length);
+    const lamp = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.28, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffdf8a, emissiveIntensity: 0.7 }), lightSpots.length);
+    lightSpots.forEach((t, i) => {
+      dummy.scale.setScalar(1); dummy.rotation.set(0, 0, 0);
+      dummy.position.set(t.x, 3.25, t.z); dummy.updateMatrix(); pole.setMatrixAt(i, dummy.matrix);
+      dummy.position.y = 6.6; dummy.updateMatrix(); lamp.setMatrixAt(i, dummy.matrix);
+    });
+    pole.castShadow = true;
+    cityGroup.add(pole, lamp);
+  }
+}
+
+// Ghanta Ghar clock tower landmark at the origin (visual anchor, not a
+// surveyed model).
+function addGhantaGhar() {
+  const g = new THREE.Group();
+  const stone = new THREE.MeshStandardMaterial({ color: 0xc9a978, roughness: 0.9 });
+  const stoneDark = new THREE.MeshStandardMaterial({ color: 0xa9885c, roughness: 0.95 });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(13, 4, 13), stoneDark);
+  base.position.y = 2; g.add(base);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.6, 17, 8), stone);
+  shaft.position.y = 4 + 8.5; g.add(shaft);
+  const gallery = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 2.2, 8), stoneDark);
+  gallery.position.y = 22; g.add(gallery);
+  const dome = new THREE.Mesh(new THREE.ConeGeometry(4.2, 6, 8),
+    new THREE.MeshStandardMaterial({ color: 0x7d4d38, roughness: 0.85 }));
+  dome.position.y = 26.1; g.add(dome);
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0xd9b45c, metalness: 0.7, roughness: 0.35 }));
+  finial.position.y = 29.6; g.add(finial);
+  // Clock faces on four sides.
+  const clockMat = new THREE.MeshStandardMaterial({ color: 0xf7f3e6, roughness: 0.5 });
+  const handMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
+  for (let i = 0; i < 4; i++) {
+    const angle = (i * Math.PI) / 2;
+    const face = new THREE.Mesh(new THREE.CircleGeometry(1.9, 28), clockMat);
+    face.position.set(Math.sin(angle) * 3.85, 18.6, Math.cos(angle) * 3.85);
+    face.rotation.y = angle;
+    g.add(face);
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.35, 0.05), handMat);
+    hand.position.set(Math.sin(angle) * 3.92, 18.95, Math.cos(angle) * 3.92);
+    hand.rotation.y = angle; hand.rotation.z = -0.7;
+    g.add(hand);
+  }
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  cityGroup.add(g);
+}
+
+// ---------- Car ----------
+function buildCar() {
+  const car = new THREE.Group();
+  const paint = new THREE.MeshStandardMaterial({ color: 0x1668b4, metalness: 0.55, roughness: 0.32 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x18262e, metalness: 0.4, roughness: 0.18 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.9 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xc9d2d8, metalness: 0.85, roughness: 0.25 });
+
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    mesh.rotation.set(rx, ry, rz);
+    mesh.castShadow = true;
+    car.add(mesh);
+    return mesh;
+  };
+  // Model faces -z (front at negative z), matching heading 0 = north.
+  add(new THREE.BoxGeometry(1.86, 0.52, 4.4), paint, 0, 0.58, 0); // lower body
+  add(new THREE.BoxGeometry(1.78, 0.34, 1.15), paint, 0, 0.82, -1.72, -0.1); // bonnet slope
+  add(new THREE.BoxGeometry(1.66, 0.62, 2.05), glass, 0, 1.12, 0.18); // cabin glass
+  add(new THREE.BoxGeometry(1.72, 0.1, 2.15), paint, 0, 1.46, 0.18); // roof
+  add(new THREE.BoxGeometry(1.9, 0.3, 0.35), black, 0, 0.42, -2.18); // front bumper
+  add(new THREE.BoxGeometry(1.9, 0.3, 0.35), black, 0, 0.42, 2.18); // rear bumper
+  add(new THREE.BoxGeometry(1.1, 0.22, 0.08), black, 0, 0.66, -2.24); // grille
+  const headMat = new THREE.MeshStandardMaterial({ color: 0xfff6d8, emissive: 0xffeeb0, emissiveIntensity: 1.4 });
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0xb01818, emissive: 0xd02020, emissiveIntensity: 0.9 });
+  add(new THREE.BoxGeometry(0.42, 0.16, 0.07), headMat, -0.62, 0.72, -2.23);
+  add(new THREE.BoxGeometry(0.42, 0.16, 0.07), headMat, 0.62, 0.72, -2.23);
+  add(new THREE.BoxGeometry(0.46, 0.15, 0.07), tailMat, -0.6, 0.74, 2.23);
+  add(new THREE.BoxGeometry(0.46, 0.15, 0.07), tailMat, 0.6, 0.74, 2.23);
+  add(new THREE.BoxGeometry(0.62, 0.18, 0.04), chrome, 0, 0.45, 2.37); // plate
+  add(new THREE.BoxGeometry(0.1, 0.16, 0.3), paint, -0.98, 1.08, -0.72); // mirrors
+  add(new THREE.BoxGeometry(0.1, 0.16, 0.3), paint, 0.98, 1.08, -0.72);
+  add(new THREE.BoxGeometry(1.6, 0.07, 0.34), paint, 0, 1.08, 2.12); // spoiler
+
+  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.27, 20);
+  const hubGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.29, 12);
+  const wheels = [];
+  for (const [x, z, front] of [[-0.86, -1.42, true], [0.86, -1.42, true], [-0.86, 1.42, false], [0.86, 1.42, false]]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, 0.36, z);
+    const tyre = new THREE.Mesh(wheelGeo, black);
+    tyre.rotation.z = Math.PI / 2;
+    tyre.castShadow = true;
+    const hub = new THREE.Mesh(hubGeo, chrome);
+    hub.rotation.z = Math.PI / 2;
+    pivot.add(tyre, hub);
+    car.add(pivot);
+    wheels.push({ pivot, tyre, hub, front });
+  }
+  car.userData.wheels = wheels;
+  return car;
+}
+const carMesh = buildCar();
+scene.add(carMesh);
+
+// ---------- Game state ----------
 const vehicle = createVehicleState();
-let lng = start.lng;
-let lat = start.lat;
-let paused = true;
-let started = false;
-let lastTime = performance.now();
-let lastImpactToast = 0;
+let carLat = ORIGIN.lat, carLng = ORIGIN.lng;
+let started = false, paused = false, cityReady = false;
+let cameraMode = 0; // 0 chase, 1 close chase, 2 hood
+let camYawOffset = 0, dragging = false, lastPointerX = 0;
+let shakeTime = 0, lastImpactToast = 0, wheelSpin = 0;
 const keys = {};
+const camPos = new THREE.Vector3(0, 7, 16);
 
-addEventListener('keydown', (e) => {
-  keys[e.code] = true;
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
-  if (e.code === 'Escape') togglePause();
-  if (e.code === 'KeyR' && started) resetCar();
-});
-addEventListener('keyup', (e) => { keys[e.code] = false; });
-
-function toast(s) {
-  const t = document.querySelector('#toast');
-  t.textContent = s;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
   t.style.opacity = 1;
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => { t.style.opacity = 0; }, 2200);
 }
 
-function setCollisionStatus(s) {
-  const el = document.querySelector('#collisionstatus');
-  if (el) el.textContent = s;
+function spawnOnRoad() {
+  const near = nearestRoad(cityData.roads, 0, 0);
+  if (near) {
+    const ll = unproject(near.x, near.z);
+    carLat = ll.lat; carLng = ll.lng;
+    vehicle.heading = near.heading;
+  } else {
+    carLat = ORIGIN.lat; carLng = ORIGIN.lng; vehicle.heading = 0;
+  }
+  vehicle.speed = 0; vehicle.steer = 0; vehicle.drift = 0;
+  snapCamera();
 }
 
-let buildingSource = null;
-let buildingSourceLayer = null;
-
-// --- 3D buildings layer (visual) ---
-function add3DBuildings() {
-  if (!map.getStyle()) return;
-  const layers = map.getStyle().layers || [];
-  const buildingLayer = layers.find((l) => /building/i.test(l['source-layer'] || '') && l.source);
-  if (!buildingLayer) {
-    document.querySelector('#mapstatus').textContent = 'Map loaded · building layer not exposed by current style';
-    return;
-  }
-  buildingSource = buildingLayer.source;
-  buildingSourceLayer = buildingLayer['source-layer'];
-  if (map.getLayer('faisalabad-3d-buildings')) return;
-  const before = layers.find((l) => l.type === 'symbol' && l.layout && l.layout['text-field']);
-  map.addLayer({
-    id: 'faisalabad-3d-buildings',
-    source: buildingLayer.source,
-    'source-layer': buildingLayer['source-layer'],
-    type: 'fill-extrusion',
-    minzoom: 14,
-    filter: ['!=', ['get', 'hide_3d'], 'true'],
-    paint: {
-      'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], ['get', 'height'], 8], 0, '#c7c0ad', 20, '#b7b3a5', 60, '#999d98'],
-      'fill-extrusion-height': ['coalesce', ['to-number', ['get', 'render_height']], ['to-number', ['get', 'height']], 8],
-      'fill-extrusion-base': ['coalesce', ['to-number', ['get', 'render_min_height']], 0],
-      'fill-extrusion-opacity': 0.88,
-    },
-  }, before ? before.id : undefined);
-  document.querySelector('#mapstatus').textContent = 'Real map loaded · 3D buildings where mapped';
+function snapCamera() {
+  const p = project(carLat, carLng);
+  const fwd = forwardVector();
+  camPos.set(p.x - fwd.x * 11, 4.6, p.z - fwd.z * 11);
+  camera.position.copy(camPos);
 }
-map.on('load', () => {
-  add3DBuildings();
-  map.on('styledata', () => { if (!map.getLayer('faisalabad-3d-buildings')) add3DBuildings(); });
-});
-map.on('error', (e) => { if (e.error) console.warn('Map:', e.error); });
-map.on('idle', () => { if (started) rebuildCollisionFromTiles(); });
 
-// --- Building collision data (real OSM footprints from loaded map tiles) ---
-// The OpenFreeMap vector tiles already carry building footprint geometry, so
-// collision reuses them instead of waiting on a separate Overpass request.
-let buildingIndex = new BuildingIndex();
-let collisionCenter = null;
-let lastCollisionBuild = 0;
+function forwardVector() {
+  return { x: Math.sin(vehicle.heading), z: -Math.cos(vehicle.heading) };
+}
 
-function rebuildCollisionFromTiles(force = false) {
-  if (!buildingSource || !buildingSourceLayer) return;
-  const now = performance.now();
-  if (!force && now - lastCollisionBuild < 2000) return;
-  if (!force && collisionCenter &&
-      distanceMeters(lat, lng, collisionCenter.lat, collisionCenter.lng) < 120) return;
-  let features;
-  try {
-    features = map.querySourceFeatures(buildingSource, { sourceLayer: buildingSourceLayer });
-  } catch (e) {
-    console.warn('Collision tiles:', e);
-    return;
-  }
-  if (!features || features.length === 0) return;
-  const index = new BuildingIndex();
-  const seen = new Set();
-  for (const feature of features) {
-    const geom = feature.geometry;
-    if (!geom) continue;
-    const polygons = geom.type === 'Polygon' ? [geom.coordinates]
-      : geom.type === 'MultiPolygon' ? geom.coordinates : [];
-    for (const polygon of polygons) {
-      const ring = polygon && polygon[0];
-      if (!ring || ring.length < 3) continue;
-      // Tiles clip footprints at their edges; keep distinct clipped pieces.
-      const key = `${feature.id ?? ''}|${ring[0][0].toFixed(6)},${ring[0][1].toFixed(6)}|${ring.length}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      index.addBuilding(ring);
+async function loadCity(centerLat, centerLng, firstLoad = false) {
+  if (cityLoading) return;
+  cityLoading = true;
+  const setLoad = (pct, msg) => {
+    if (firstLoad) {
+      $('#loadbar').style.width = pct + '%';
+      $('#loadstatus').textContent = msg;
+    } else {
+      $('#citystatus').textContent = msg;
     }
-  }
-  if (index.size === 0) return;
-  buildingIndex = index;
-  collisionCenter = { lat, lng };
-  lastCollisionBuild = now;
-  setCollisionStatus(`Building collision active · ${index.size.toLocaleString()} mapped buildings nearby`);
-  ensureNotInsideBuilding();
-}
-
-function distanceMeters(aLat, aLng, bLat, bLng) {
-  const dx = (aLng - bLng) * 111320 * Math.cos((aLat * Math.PI) / 180);
-  const dy = (aLat - bLat) * 111320;
-  return Math.hypot(dx, dy);
-}
-
-// If the car ends up inside a footprint (e.g. spawn point inside the clock
-// tower outline), nudge it to the nearest free spot so it is never stuck.
-function ensureNotInsideBuilding() {
-  if (!buildingIndex.collides(lng, lat, vehicle.heading)) return;
-  for (let radius = 4; radius <= 90; radius += 4) {
-    for (let i = 0; i < 16; i++) {
-      const angle = (i / 16) * Math.PI * 2;
-      const testLat = lat + (Math.cos(angle) * radius) / 111320;
-      const testLng = lng + (Math.sin(angle) * radius) / (111320 * Math.cos((lat * Math.PI) / 180));
-      if (!buildingIndex.collides(testLng, testLat, vehicle.heading)) {
-        lat = testLat;
-        lng = testLng;
-        return;
-      }
-    }
-  }
-}
-
-function resetCar() {
-  lng = start.lng;
-  lat = start.lat;
-  vehicle.speed = 0;
-  vehicle.steer = 0;
-  vehicle.heading = 0;
-  vehicle.drift = 0;
-  ensureNotInsideBuilding();
-  toast('Back at Ghanta Ghar');
-}
-
-function togglePause() {
-  if (!started) return;
-  paused = !paused;
-  document.querySelector('#pausebtn').textContent = paused ? 'RESUME' : 'PAUSE';
-  toast(paused ? 'Game paused' : 'Back to driving');
-}
-
-function tick(now) {
-  requestAnimationFrame(tick);
-  if (paused || !started) { lastTime = now; return; }
-  const dt = Math.min(0.05, (now - lastTime) / 1000 || 0.016);
-  lastTime = now;
-
-  const input = {
-    throttle: !!(keys.KeyW || keys.ArrowUp),
-    brake: !!(keys.KeyS || keys.ArrowDown),
-    left: !!(keys.KeyA || keys.ArrowLeft),
-    right: !!(keys.KeyD || keys.ArrowRight),
-    handbrake: !!keys.Space,
   };
-  stepVehicle(vehicle, input, dt);
-
-  // Move in small substeps so a fast car cannot tunnel through a building.
-  const distance = vehicle.speed * dt;
-  const steps = Math.max(1, Math.ceil(Math.abs(distance) / 1.2));
-  let impact = null;
-  for (let i = 0; i < steps; i++) {
-    const stepMeters = distance / steps;
-    const to = {
-      lng: lng + (Math.sin(vehicle.heading) * stepMeters) / (111320 * Math.cos((lat * Math.PI) / 180)),
-      lat: lat + (Math.cos(vehicle.heading) * stepMeters) / 111320,
-    };
-    const result = resolveMove(buildingIndex, { lng, lat }, to, vehicle.heading);
-    lng = result.lng;
-    lat = result.lat;
-    if (result.collided) { impact = result; break; }
-  }
-  if (impact) {
-    const impactSpeedKmh = Math.abs(vehicle.speed) * 3.6;
-    vehicle.speed *= impact.slid ? 0.55 : 0.15;
-    if (Math.abs(vehicle.speed) < 0.4) vehicle.speed = 0;
-    if (impactSpeedKmh > 12 && now - lastImpactToast > 1500) {
-      lastImpactToast = now;
-      toast('Building collision!');
-      const car = document.querySelector('#car');
-      car.classList.remove('shake');
-      void car.offsetWidth; // restart animation
-      car.classList.add('shake');
+  try {
+    setLoad(25, 'Downloading real Faisalabad map data…');
+    const url = osmApiUrl(bboxAround(centerLat, centerLng));
+    let xml = null, lastErr = null;
+    for (let attempt = 0; attempt < 2 && !xml; attempt++) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('OSM API ' + res.status);
+        xml = await res.text();
+      } catch (e) { lastErr = e; }
     }
+    if (!xml) throw lastErr || new Error('Map download failed');
+    setLoad(65, 'Building roads and buildings…');
+    await new Promise((r) => setTimeout(r, 30)); // let the bar paint
+    const data = parseOSM(xml);
+    if (data.roads.length < 10) throw new Error('Map data looks empty');
+    buildCity(data);
+    cityCenter = { lat: centerLat, lng: centerLng };
+    cityReady = true;
+    setLoad(100, `City ready · ${data.roads.length} roads · ${data.buildings.length} buildings`);
+    $('#citystatus').textContent = `${data.roads.length} roads · ${data.buildings.length} buildings · real OSM data`;
+    if (firstLoad) {
+      spawnOnRoad();
+      const btn = $('#startbtn');
+      btn.disabled = false;
+      btn.textContent = 'START DRIVING';
+      if (params.has('autostart')) startGame();
+    }
+  } catch (e) {
+    console.error(e);
+    if (firstLoad) {
+      $('#loadstatus').textContent = 'City data could not load. Check internet and reload the page.';
+      $('#startbtn').textContent = 'RELOAD';
+      $('#startbtn').disabled = false;
+      $('#startbtn').onclick = () => location.reload();
+    } else {
+      $('#citystatus').textContent = 'City streaming paused (network) — current area still drivable';
+    }
+  } finally {
+    cityLoading = false;
   }
-
-  // Refresh collision footprints from newly loaded tiles as the car explores.
-  rebuildCollisionFromTiles();
-
-  // Chase camera: zoom out a little at speed for a sense of pace.
-  const zoom = 16.1 - Math.min(0.7, Math.abs(vehicle.speed) / 45);
-  map.jumpTo({ center: [lng, lat], bearing: (vehicle.heading * 180) / Math.PI, pitch: 62, zoom });
-
-  document.querySelector('#speed').textContent = Math.round(Math.abs(vehicle.speed) * 3.6);
-  document.querySelector('#gear').textContent = vehicle.speed < -0.2 ? 'R' : vehicle.speed > 0.2 ? 'D' : 'N';
-  document.querySelector('#coords').textContent = lat.toFixed(5) + ', ' + lng.toFixed(5);
-  const dLng = lng - start.lng;
-  const dLat = lat - start.lat;
-  document.querySelector('#area').textContent =
-    Math.hypot(dLng * 95000, dLat * 111000) < 350 ? 'Ghanta Ghar district'
-    : Math.abs(dLng) > 0.018 ? 'Canal / east-west city roads'
-    : Math.abs(dLat) > 0.018 ? 'Outer Faisalabad streets'
-    : 'Central Faisalabad';
-  const visualTilt = -vehicle.steer * 9 - vehicle.drift * 28;
-  document.querySelector('#car').style.transform = `translate(-50%,-50%) rotate(${visualTilt}deg)`;
 }
 
-document.querySelector('#startbtn').onclick = () => {
-  started = true;
-  paused = false;
-  document.querySelector('#start').style.display = 'none';
-  map.resize();
-  lastTime = performance.now();
-  requestAnimationFrame(tick);
-  rebuildCollisionFromTiles(true);
-  toast('Engine started · Ghanta Ghar');
-};
-document.querySelector('#pausebtn').onclick = togglePause;
-
+// ---------- Input ----------
+addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (!started) return;
+  if (e.code === 'Escape' || e.code === 'KeyP') togglePause();
+  if (e.code === 'KeyR') { spawnOnRoad(); toast('Back at Ghanta Ghar'); }
+  if (e.code === 'KeyC') {
+    cameraMode = (cameraMode + 1) % 3;
+    toast(['Chase camera', 'Close camera', 'Hood camera'][cameraMode]);
+  }
+});
+addEventListener('keyup', (e) => { keys[e.code] = false; });
+renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; lastPointerX = e.clientX; });
+addEventListener('pointerup', () => { dragging = false; });
+addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  camYawOffset -= (e.clientX - lastPointerX) * 0.005;
+  camYawOffset = Math.max(-1.4, Math.min(1.4, camYawOffset));
+  lastPointerX = e.clientX;
+});
 function bindTouch(id, code) {
   const b = document.getElementById(id);
+  if (!b) return;
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); keys[code] = true; });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) =>
     b.addEventListener(ev, () => { keys[code] = false; }));
 }
-bindTouch('gas', 'ArrowUp');
-bindTouch('brake', 'ArrowDown');
-bindTouch('left', 'ArrowLeft');
-bindTouch('right', 'ArrowRight');
+bindTouch('t-gas', 'ArrowUp');
+bindTouch('t-brake', 'ArrowDown');
+bindTouch('t-left', 'ArrowLeft');
+bindTouch('t-right', 'ArrowRight');
+
+function togglePause() {
+  if (!started) return;
+  paused = !paused;
+  $('#pausebtn').textContent = paused ? 'RESUME' : 'PAUSE';
+  toast(paused ? 'Paused' : 'Back to driving');
+}
+$('#pausebtn').onclick = togglePause;
+
+function startGame() {
+  if (!cityReady || started) return;
+  started = true;
+  paused = false;
+  $('#start').style.display = 'none';
+  $('#hud').classList.remove('hidden');
+  snapCamera();
+  toast('Ghanta Ghar — drive!');
+}
+$('#startbtn').onclick = startGame;
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- Minimap (heading-up, roads around the car) ----------
+function drawMinimap(carX, carZ) {
+  const canvas = $('#minimap');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height, scale = W / 520; // ~520 m across
+  ctx.fillStyle = '#16232b';
+  ctx.fillRect(0, 0, W, H);
+  const cosH = Math.cos(-vehicle.heading), sinH = Math.sin(-vehicle.heading);
+  const toMap = (x, z) => {
+    const dx = x - carX, dz = z - carZ;
+    // Rotate so car heading points up.
+    const rx = dx * cosH - dz * sinH;
+    const rz = dx * sinH + dz * cosH;
+    return [W / 2 + rx * scale, H / 2 + rz * scale];
+  };
+  ctx.lineCap = 'round';
+  for (const road of cityData.roads) {
+    if (!road.drivable) continue;
+    ctx.strokeStyle = ['primary', 'secondary', 'trunk'].includes(road.class) ? '#e8c96a' : '#7d8b94';
+    ctx.lineWidth = Math.max(1, road.width * scale * 0.8);
+    ctx.beginPath();
+    road.points.forEach((p, i) => {
+      const [mx, my] = toMap(p.x, p.z);
+      if (i === 0) ctx.moveTo(mx, my); else ctx.lineTo(mx, my);
+    });
+    ctx.stroke();
+  }
+  // Ghanta Ghar marker.
+  const [gx, gy] = toMap(0, 0);
+  ctx.fillStyle = '#63e0ad';
+  ctx.beginPath(); ctx.arc(gx, gy, 4, 0, Math.PI * 2); ctx.fill();
+  // Car arrow (always pointing up).
+  ctx.fillStyle = '#4db2ff';
+  ctx.beginPath();
+  ctx.moveTo(W / 2, H / 2 - 9);
+  ctx.lineTo(W / 2 - 6, H / 2 + 7);
+  ctx.lineTo(W / 2 + 6, H / 2 + 7);
+  ctx.closePath(); ctx.fill();
+}
+
+// ---------- Main loop ----------
+let lastTime = performance.now();
+let hudTick = 0;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - lastTime) / 1000 || 0.016);
+  lastTime = now;
+
+  const carPos = project(carLat, carLng);
+
+  if (started && !paused && cityReady) {
+    const input = {
+      throttle: !!(keys.KeyW || keys.ArrowUp),
+      brake: !!(keys.KeyS || keys.ArrowDown),
+      left: !!(keys.KeyA || keys.ArrowLeft),
+      right: !!(keys.KeyD || keys.ArrowRight),
+      handbrake: !!keys.Space,
+    };
+    stepVehicle(vehicle, input, dt);
+
+    // Off-road resistance: grass/dirt is slower than asphalt.
+    const near = nearestRoad(cityData.roads, carPos.x, carPos.z);
+    const onRoad = near && near.distance <= near.width / 2 + 1.5;
+    if (!onRoad && Math.abs(vehicle.speed) > 9) {
+      vehicle.speed -= Math.sign(vehicle.speed) * Math.min(Math.abs(vehicle.speed) - 9, 14 * dt);
+    }
+    $('#surface').textContent = onRoad ? 'Road' : 'Off-road';
+    if (near && near.name && near.distance < 30) $('#roadname').textContent = near.name;
+    else if (Math.hypot(carPos.x, carPos.z) < 350) $('#roadname').textContent = 'Ghanta Ghar';
+    else $('#roadname').textContent = 'Faisalabad';
+
+    // Move with building collision (substeps prevent tunnelling).
+    const distance = vehicle.speed * dt;
+    const steps = Math.max(1, Math.ceil(Math.abs(distance) / 1.1));
+    let impact = null;
+    for (let i = 0; i < steps; i++) {
+      const stepM = distance / steps;
+      const to = {
+        lat: carLat + (Math.cos(vehicle.heading) * stepM) / 111320,
+        lng: carLng + (Math.sin(vehicle.heading) * stepM) / (111320 * Math.cos((carLat * Math.PI) / 180)),
+      };
+      const result = resolveMove(buildingIndex, { lat: carLat, lng: carLng }, to, vehicle.heading);
+      carLat = result.lat; carLng = result.lng;
+      if (result.collided) { impact = result; break; }
+    }
+    if (impact) {
+      const kmh = Math.abs(vehicle.speed) * 3.6;
+      vehicle.speed *= impact.slid ? 0.55 : 0.12;
+      if (Math.abs(vehicle.speed) < 0.4) vehicle.speed = 0;
+      if (kmh > 14) {
+        shakeTime = 0.35;
+        if (now - lastImpactToast > 1600) { lastImpactToast = now; toast('Building collision!'); }
+      }
+    }
+
+    // Stream the next city chunk before reaching the edge.
+    const centerPos = project(cityCenter.lat, cityCenter.lng);
+    if (!cityLoading && Math.hypot(carPos.x - centerPos.x, carPos.z - centerPos.z) > 650) {
+      loadCity(carLat, carLng);
+    }
+  }
+
+  // Place car in the world. Steering turns the car itself.
+  const p = project(carLat, carLng);
+  carMesh.position.set(p.x, 0.05, p.z);
+  carMesh.rotation.y = -vehicle.heading - vehicle.drift * 0.6;
+  carMesh.rotation.z = vehicle.steer * Math.min(1, Math.abs(vehicle.speed) / 22) * 0.045; // body roll
+  wheelSpin -= (vehicle.speed * dt) / 0.36;
+  for (const w of carMesh.userData.wheels) {
+    w.tyre.rotation.x = wheelSpin;
+    w.hub.rotation.x = wheelSpin;
+    if (w.front) w.pivot.rotation.y = vehicle.steer * 0.42;
+  }
+
+  // Camera: behind the car, looking down the road. Drag orbits briefly.
+  if (!dragging) camYawOffset *= Math.pow(0.25, dt);
+  const fwd = forwardVector();
+  const camAngle = vehicle.heading + camYawOffset;
+  const camFwd = { x: Math.sin(camAngle), z: -Math.cos(camAngle) };
+  shakeTime = Math.max(0, shakeTime - dt);
+  const shake = shakeTime > 0 ? (Math.random() - 0.5) * shakeTime * 0.9 : 0;
+  if (cameraMode === 2 && started) {
+    camera.position.set(p.x + fwd.x * 0.4, 1.35, p.z + fwd.z * 0.4);
+    camera.lookAt(p.x + fwd.x * 30, 1.1, p.z + fwd.z * 30);
+  } else {
+    const dist = cameraMode === 1 ? 7.5 : 11.5;
+    const height = cameraMode === 1 ? 3.1 : 4.6;
+    const desired = new THREE.Vector3(
+      p.x - camFwd.x * dist, height + shake, p.z - camFwd.z * dist);
+    camPos.lerp(desired, started ? Math.min(1, dt * 4.5) : 1);
+    camera.position.copy(camPos);
+    camera.lookAt(p.x + fwd.x * 9, 1.4, p.z + fwd.z * 9);
+  }
+  const targetFov = 62 + Math.min(11, Math.abs(vehicle.speed) * 0.34);
+  if (Math.abs(camera.fov - targetFov) > 0.1) {
+    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 3);
+    camera.updateProjectionMatrix();
+  }
+
+  // Sun + shadows follow the car.
+  sun.position.set(p.x - 180, 260, p.z + 120);
+  sun.target.position.set(p.x, 0, p.z);
+
+  // HUD (throttled).
+  hudTick += dt;
+  if (started && hudTick > 0.08) {
+    hudTick = 0;
+    $('#speed').textContent = Math.round(Math.abs(vehicle.speed) * 3.6);
+    $('#gear').textContent = vehicle.speed < -0.2 ? 'R' : vehicle.speed > 0.2 ? 'D' : 'N';
+    drawMinimap(p.x, p.z);
+  }
+
+  renderer.render(scene, camera);
+}
+
+// Debug/testing hook (also lets automated checks confirm the world loaded).
+window.__faisalabadDrive = {
+  get state() {
+    return {
+      cityReady, started, paused,
+      roads: cityData.roads.length,
+      buildings: cityData.buildings.length,
+      speedKmh: Math.round(Math.abs(vehicle.speed) * 3.6),
+      headingDeg: Math.round(((vehicle.heading * 180) / Math.PI + 360) % 360),
+      lat: carLat, lng: carLng,
+    };
+  },
+};
+
+loadCity(ORIGIN.lat, ORIGIN.lng, true);
+requestAnimationFrame(animate);

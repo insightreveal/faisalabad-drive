@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Faisalabad Drive — Legacy 2D Map Prototype</title>
+<meta name="description" content="A browser-based open-world driving prototype built on real OpenStreetMap data for Faisalabad, Pakistan.">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<link rel="stylesheet" href="../../src/maplibre-2d/style.css">
+</head>
+<body>
+<div id="map"></div>
+<div class="top">
+ <div class="panel"><div class="brand">FAISALABAD DRIVE <span style="color:#63e0ad">OPEN WORLD</span></div><div class="sub">Real map mode · Ghanta Ghar starting point</div></div>
+ <div class="panel stats"><div><small>SPEED</small><b><span id="speed">0</span> km/h</b></div><div><small>GEAR</small><b id="gear">N</b></div><div><small>CAMERA</small><b>3D</b></div></div>
+</div>
+<div id="side"><div class="panel"><b style="color:#63e0ad">CITY NAVIGATOR</b><div id="area" style="font-weight:800;margin-top:5px">Ghanta Ghar</div><div id="coords" class="muted">31.4180, 73.0790</div><hr style="border-color:#ffffff20"><div class="muted">W / ↑ Accelerate<br>S / ↓ Brake & reverse<br>A D / ← → Steer<br>SPACE Handbrake<br>R Reset to Ghanta Ghar<br>Mouse drag: rotate map · Scroll: zoom<br><br><span id="mapstatus">Loading real city map…</span><br><span id="collisionstatus">Building collision loads when you start</span></div></div></div>
+<div id="car"><svg viewBox="0 0 40 72"><path class="shell" d="M10 4 Q20 0 30 4 L36 18 L38 56 Q36 66 30 68 L10 68 Q4 66 2 56 L4 18Z"/><path class="glass" d="M9 17 Q20 12 31 17 L33 31 L7 31Z"/><path class="glass" d="M7 39 L33 39 L31 55 Q20 59 9 55Z"/><path class="lamp" d="M6 7 L14 5 L13 10 L5 12Z M26 5 L34 7 L35 12 L27 10Z"/></svg></div>
+<div id="pause" class="panel"><button id="pausebtn" style="padding:7px 12px">PAUSE</button></div>
+<div id="maplabel" class="panel">Map data © OpenStreetMap contributors · 3D buildings where available</div>
+<div id="mobile"><button id="left">◀</button><button id="brake">▼</button><button id="gas">▲</button><button id="right">▶</button></div>
+<div id="toast"></div>
+<div id="start"><div class="card"><div class="eyebrow">YOUR CITY. YOUR DRIVE.</div><h1>Welcome to Faisalabad.</h1><p>Drive from Ghanta Ghar using a live OpenStreetMap-based city map. The map provides real mapped streets, labels and building footprints; 3D building detail depends on available map data.</p><div class="notice">This is an early playable browser build. It uses live third-party map tiles and is not yet a full GTA-scale simulation: building collision uses real mapped footprints, but traffic AI, pedestrians and verified Municipal Corporation boundary clipping are future development tasks.</div><button id="startbtn">START DRIVING</button><div class="muted" style="margin-top:10px">Best on desktop Chrome or Edge · Keyboard + mouse · Internet required</div></div></div>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script type="module" src="../../src/maplibre-2d/main.js"></script>
+</body></html>
