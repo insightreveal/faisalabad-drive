@@ -64,7 +64,7 @@ export function nameLabel(name) {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
     map: labelCache.get(name), transparent: true, depthWrite: false,
   }));
-  sprite.scale.set(4.8, 0.9, 1);
+  sprite.scale.set(3.9, 0.73, 1);
   return sprite;
 }
 

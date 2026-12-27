@@ -4,10 +4,10 @@
 // steering turns the car (the world does not rotate around a map sprite).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228f';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228f';
-import { createLife } from './life.js?v=20261228f';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228f';
+import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228g';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228g';
+import { createLife } from './life.js?v=20261228g';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228g';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -216,7 +216,7 @@ async function loadSatellite(centerLat, centerLng) {
   }
   satelliteMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(width, depth),
-    new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }));
+    new THREE.MeshStandardMaterial({ map: tex, roughness: 1, toneMapped: false }));
   satelliteMesh.rotation.x = -Math.PI / 2;
   satelliteMesh.position.set((nwPos.x + sePos.x) / 2, -0.02, (nwPos.z + sePos.z) / 2);
   satelliteMesh.receiveShadow = true;
@@ -636,11 +636,11 @@ function addPlaceLabels(data) {
   const graph = buildRoadGraph(data.roads.filter((r) => r.drivable));
   let signs = 0;
   for (const node of graph.values()) {
-    if (signs >= 26 || node.neighbors.length < 3) continue;
+    if (signs >= 40 || node.neighbors.length < 3) continue;
     const names = [...new Set(node.neighbors.map((e) => e.road.name).filter(Boolean))];
     const major = node.neighbors.some((e) => ['primary', 'secondary', 'tertiary'].includes(e.road.class));
     if (!names.length || !major || Math.hypot(node.x, node.z) < 30) continue;
-    if (hashCode(node.id + 'sign') > 0.5) continue;
+    if (hashCode(node.id + 'sign') > 0.75) continue;
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 3.6, 6),
       new THREE.MeshStandardMaterial({ color: 0x4a5058, metalness: 0.5, roughness: 0.5 }));
     pole.position.set(node.x + 7, 1.8, node.z + 7);
@@ -663,7 +663,7 @@ function addStreetLife(data) {
     for (let i = 0; i < road.points.length - 1; i++) {
       const a = road.points[i], b = road.points[i + 1];
       const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-      if (segLen < 18) continue;
+      if (segLen < 10) continue;
       const dx = (b.x - a.x) / segLen, dz = (b.z - a.z) / segLen;
       const heading = Math.atan2(dx, -dz);
       const roll = hashCode(road.id + 'park' + i);
@@ -890,9 +890,9 @@ function toast(msg) {
 }
 
 function spawnOnRoad() {
-  // Spawn ~85 m south of Ghanta Ghar so the tower is ahead in view and the
+  // Spawn ~125 m south of Ghanta Ghar on Montgomery Bazar so the tower is ahead in view and the
   // chase camera is not buried inside the landmark.
-  const near = nearestRoad(cityData.roads, 0, 85) || nearestRoad(cityData.roads, 0, 0);
+  const near = nearestRoad(cityData.roads, 0, 125) || nearestRoad(cityData.roads, 0, 85) || nearestRoad(cityData.roads, 0, 0);
   if (near) {
     const ll = unproject(near.x, near.z);
     carLat = ll.lat; carLng = ll.lng;
