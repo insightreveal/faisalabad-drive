@@ -70,6 +70,31 @@ export function nameLabel(name) {
 
 // Build a vehicle mesh facing -z. Returns group with userData.wheels
 // ([{pivot, tyre, hub, front}]) and userData.radius for collision.
+
+// Hand-designed silhouette per model (PUBG-style custom models):
+// nose = bonnet length share, cabinF/cabinR = glasshouse front/rear,
+// roofDrop = rear slope, belt = beltline share of height.
+const SHAPES = {
+  mehran:      { nose: 0.30, cabinF: 0.22, cabinR: -0.46, roofDrop: 0.02, belt: 0.40, boxy: 1 },
+  alto:        { nose: 0.26, cabinF: 0.24, cabinR: -0.42, roofDrop: 0.10, belt: 0.44 },
+  cultus:      { nose: 0.30, cabinF: 0.24, cabinR: -0.42, roofDrop: 0.12, belt: 0.43 },
+  swift:       { nose: 0.32, cabinF: 0.22, cabinR: -0.40, roofDrop: 0.18, belt: 0.42 },
+  wagonr:      { nose: 0.24, cabinF: 0.26, cabinR: -0.46, roofDrop: 0.02, belt: 0.46, boxy: 1 },
+  city:        { nose: 0.36, cabinF: 0.30, cabinR: -0.30, roofDrop: 0.22, belt: 0.42 },
+  corolla:     { nose: 0.38, cabinF: 0.32, cabinR: -0.32, roofDrop: 0.20, belt: 0.42 },
+  'mercedes-e':{ nose: 0.40, cabinF: 0.30, cabinR: -0.34, roofDrop: 0.26, belt: 0.40 },
+  bmw5:        { nose: 0.40, cabinF: 0.30, cabinR: -0.34, roofDrop: 0.24, belt: 0.40 },
+  'bmw-m5':    { nose: 0.40, cabinF: 0.30, cabinR: -0.34, roofDrop: 0.24, belt: 0.39 },
+  'audi-a6':   { nose: 0.40, cabinF: 0.30, cabinR: -0.36, roofDrop: 0.30, belt: 0.40 },
+  'range-rover':{ nose: 0.36, cabinF: 0.34, cabinR: -0.46, roofDrop: 0.06, belt: 0.48 },
+  fortuner:    { nose: 0.38, cabinF: 0.34, cabinR: -0.46, roofDrop: 0.08, belt: 0.48 },
+  landcruiser: { nose: 0.38, cabinF: 0.34, cabinR: -0.47, roofDrop: 0.04, belt: 0.48, boxy: 1 },
+  prado:       { nose: 0.38, cabinF: 0.34, cabinR: -0.46, roofDrop: 0.06, belt: 0.48 },
+  hilux:       { nose: 0.38, cabinF: 0.38, cabinR: -0.02, roofDrop: 0.02, belt: 0.48 },
+  'civic-ek':  { nose: 0.38, cabinF: 0.30, cabinR: -0.30, roofDrop: 0.16, belt: 0.38 },
+  evo9:        { nose: 0.38, cabinF: 0.30, cabinR: -0.32, roofDrop: 0.14, belt: 0.40 },
+};
+
 export function buildVehicleMesh(model, colorHex) {
   const g = new THREE.Group();
   const L = model.length, W = model.width, H = model.height;
@@ -116,6 +141,20 @@ export function buildVehicleMesh(model, colorHex) {
     add(new THREE.BoxGeometry(W * 0.96, 0.8, L * 0.48), yellow, 0, 1.42, L * 0.2);
     add(new THREE.BoxGeometry(W * 0.8, 0.55, 0.08), glass, 0, 1.12, -L * 0.36, -0.18);
     add(new THREE.BoxGeometry(W * 0.7, 0.14, 0.06), headMat, 0, 0.72, -L * 0.42);
+    // Decorated canopy edge, mudguards, bench, driver silhouette.
+    add(new THREE.BoxGeometry(W * 1.02, 0.09, L * 0.52),
+      new THREE.MeshStandardMaterial({ color: 0xd02020, roughness: 0.6 }), 0, 1.86, L * 0.2);
+    add(new THREE.BoxGeometry(W * 0.86, 0.12, 0.5),
+      new THREE.MeshStandardMaterial({ color: 0x6b2a1a, roughness: 0.9 }), 0, 0.92, L * 0.3);
+    add(new THREE.SphereGeometry(0.16, 12, 10),
+      new THREE.MeshStandardMaterial({ color: 0xb87a52, roughness: 0.8 }), 0, 1.32, -L * 0.08);
+    add(new THREE.CapsuleGeometry(0.19, 0.34, 3, 10),
+      new THREE.MeshStandardMaterial({ color: 0xf2ede0, roughness: 0.95 }), 0, 0.98, -L * 0.06);
+    for (const side of [-1, 1]) {
+      const guard = add(new THREE.CylinderGeometry(0.42, 0.42, 0.16, 14, 1, false, 0, Math.PI),
+        green, side * (W / 2 - 0.08), 0.34, L * 0.36);
+      guard.rotation.z = Math.PI / 2;
+    }
     addWheel(0, -L * 0.42, 0.3, true);
     addWheel(-W / 2 + 0.08, L * 0.36, 0.32, false);
     addWheel(W / 2 - 0.08, L * 0.36, 0.32, false);
@@ -143,7 +182,8 @@ export function buildVehicleMesh(model, colorHex) {
     // separate glass cabin profile — bonnet, windshield slope, roof and
     // trunk/hatch slopes instead of stacked boxes.
     const ride = model.lowered ? 0.26 : model.style === 'suv' || model.style === 'pickup' ? 0.46 : 0.34;
-    const belt = ride + H * 0.42; // beltline height
+    const shapeDef = SHAPES[model.id] || { nose: 0.36, cabinF: 0.3, cabinR: -0.36, roofDrop: 0.16, belt: 0.42 };
+    const belt = ride + H * shapeDef.belt; // beltline height
     const profileMesh = (pts, width, mat) => {
       // Smooth the silhouette through its control points (closed spline).
       const curve = new THREE.SplineCurve(pts.map(([x, y]) => new THREE.Vector2(x, y)));
@@ -168,24 +208,21 @@ export function buildVehicleMesh(model, colorHex) {
       [L / 2, ride + 0.22], [L / 2 - 0.08, ride], [-L / 2 + 0.08, ride],
     ], W * 0.94, paint);
     // Glass cabin profile by style.
-    let cabin;
-    if (model.style === 'hatch') {
-      const rearU = model.tall ? -L * 0.44 : -L * 0.4;
-      cabin = [[rearU, belt - 0.04], [rearU + L * 0.04, H - 0.05], [-L * 0.02, H],
-        [L * 0.16, belt + H * 0.12], [L * 0.24, belt - 0.04]];
-    } else if (model.style === 'pickup') {
-      cabin = [[-L * 0.02, belt - 0.04], [0, H - 0.04], [L * 0.2, H - 0.02],
-        [L * 0.34, belt + H * 0.1], [L * 0.38, belt - 0.04]];
-    } else if (model.style === 'suv') {
-      cabin = [[-L * 0.46, belt - 0.04], [-L * 0.44, H - 0.04], [L * 0.14, H],
-        [L * 0.3, belt + H * 0.1], [L * 0.36, belt - 0.04]];
-    } else { // sedan
-      cabin = [[-L * 0.34, belt - 0.02], [-L * 0.16, H - 0.03], [L * 0.08, H],
-        [L * 0.26, belt + H * 0.08], [L * 0.32, belt - 0.04]];
-    }
+    const cF = L * shapeDef.cabinF, cR = L * shapeDef.cabinR;
+    const roofR = cR + L * (0.04 + shapeDef.roofDrop);
+    const roofF = cF - L * 0.14;
+    const cabin = [
+      [cR, belt - 0.04],
+      [cR + L * 0.02, belt + (H - belt) * 0.45],
+      [roofR, H - 0.04],
+      [(roofR + roofF) / 2, H],
+      [roofF, H - 0.03],
+      [cF - L * 0.04, belt + (H - belt) * 0.4],
+      [cF, belt - 0.04],
+    ];
     profileMesh(cabin, W * 0.8, glass);
     // Painted roof panel over the glass.
-    const roofRear = cabin[1][0], roofFront = cabin[2][0];
+    const roofRear = cabin[2][0], roofFront = cabin[4][0];
     profileMesh([
       [roofRear - 0.03, H - 0.07], [roofRear, H + 0.015], [roofFront, H + 0.015], [roofFront + 0.05, H - 0.07],
     ], W * 0.84, paint);

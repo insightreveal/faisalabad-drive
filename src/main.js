@@ -4,10 +4,10 @@
 // steering turns the car (the world does not rotate around a map sprite).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228i';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228i';
-import { createLife } from './life.js?v=20261228i';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228i';
+import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228j';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228j';
+import { createLife } from './life.js?v=20261228j';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228j';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -467,6 +467,81 @@ function addInfillBuildings(data) {
   }
 }
 
+
+// Bridges / flyovers from real OSM tags (bridge=yes, layer).
+let bridgeSegments = [];
+function bridgeDeckHeight(road) {
+  const layer = parseInt(road.tags?.layer || '0', 10) || 0;
+  if (road.tags?.bridge && road.tags.bridge !== 'no') return Math.max(5.5, layer * 5.5);
+  if (layer > 0) return layer * 5.5;
+  return 0;
+}
+function groundHeightAt(x, z) {
+  let best = 0;
+  for (const seg of bridgeSegments) {
+    const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
+    const len2 = dx * dx + dz * dz || 1;
+    const tt = Math.max(0, Math.min(1, ((x - seg.ax) * dx + (z - seg.az) * dz) / len2));
+    const px = seg.ax + dx * tt, pz = seg.az + dz * tt;
+    if (Math.hypot(x - px, z - pz) > seg.width / 2 + 0.6) continue;
+    // Ramp up/down over the first/last 28 m of the bridge way.
+    const along = tt * Math.sqrt(len2);
+    const fromEnd = Math.min(along, Math.sqrt(len2) - along);
+    const ramp = Math.max(0, Math.min(1, fromEnd / 28));
+    const smooth = ramp * ramp * (3 - 2 * ramp);
+    best = Math.max(best, seg.deck * smooth);
+  }
+  return best;
+}
+function addBridges(data) {
+  bridgeSegments = [];
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: 0.9 });
+  const barrierMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc0, roughness: 0.85 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf2c018, roughness: 0.7 });
+  for (const road of data.roads) {
+    const deck = bridgeDeckHeight(road);
+    if (!deck || road.points.length < 2) continue;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const a = road.points[i], b = road.points[i + 1];
+      bridgeSegments.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, width: road.width, deck });
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      if (len < 2) continue;
+      const heading = Math.atan2(b.x - a.x, -(b.z - a.z));
+      const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+      // Side barriers with yellow stripe.
+      for (const side of [-1, 1]) {
+        const off = road.width / 2 + 0.25;
+        const bx = mx + Math.cos(heading) * off * side;
+        const bz = mz + Math.sin(heading) * off * side;
+        const barrier = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.95, len), barrierMat);
+        barrier.position.set(bx, deck + 0.48, bz);
+        barrier.rotation.y = -heading;
+        barrier.castShadow = true;
+        cityGroup.add(barrier);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, len), stripeMat);
+        stripe.position.set(bx, deck + 0.88, bz);
+        stripe.rotation.y = -heading;
+        cityGroup.add(stripe);
+      }
+      // Pillars every ~22 m.
+      const pillars = Math.max(1, Math.floor(len / 22));
+      for (let k = 0; k <= pillars; k++) {
+        const tt = pillars === 0 ? 0.5 : k / pillars;
+        const px = a.x + (b.x - a.x) * tt, pz = a.z + (b.z - a.z) * tt;
+        const pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.85, 1.05, deck, 12), pillarMat);
+        pillar.position.set(px, deck / 2, pz);
+        pillar.castShadow = true;
+        cityGroup.add(pillar);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(road.width * 0.8, 0.7, 1.6), pillarMat);
+        cap.position.set(px, deck - 0.35, pz);
+        cap.rotation.y = -heading;
+        cityGroup.add(cap);
+      }
+    }
+  }
+}
+
 function buildCity(data) {
   disposeGroup(cityGroup);
   obstacleCircles = [{ x: 0, z: 0, radius: 6.8, kind: 'Ghanta Ghar' }];
@@ -496,8 +571,9 @@ function buildCity(data) {
   for (const road of data.roads) {
     if (road.points.length < 2) continue;
     if (road.drivable) {
-      sidewalkGeos.push(ribbonGeometry(road.points, road.width + 3.2, 0.015, 4));
-      roadGeos.push(ribbonGeometry(road.points, road.width, 0.045, 7));
+      const deck = bridgeDeckHeight(road);
+      if (!deck) sidewalkGeos.push(ribbonGeometry(road.points, road.width + 3.2, 0.015, 4));
+      roadGeos.push(ribbonGeometry(road.points, road.width, deck + 0.045, 7));
     } else {
       pathGeos.push(ribbonGeometry(road.points, road.width, 0.03, 4));
     }
@@ -565,6 +641,7 @@ function buildCity(data) {
     }
   }
 
+  addBridges(data);
   addTreesAndLights(data);
   addBuildingDetails(data);
   addStreetLife(data);
@@ -1319,11 +1396,14 @@ function animate(now) {
 
   // Place car in the world. Steering turns the car itself.
   const p = project(carLat, carLng);
-  const bounce = started && !paused && Math.abs(vehicle.speed) > 2
-    ? Math.abs(Math.sin(now * 0.02)) * 0.02 * Math.min(1, Math.abs(vehicle.speed) / 18) : 0;
-  carMesh.position.set(p.x, 0.05 + bounce, p.z);
+  if (started && !paused) stepVertical(vehicle, groundHeightAt(p.x, p.z), dt);
+  const bounce = started && !paused && Math.abs(vehicle.speed) > 2 && !vehicle.airborne
+    ? Math.abs(Math.sin(now * 0.02)) * 0.015 * Math.min(1, Math.abs(vehicle.speed) / 18) : 0;
+  carMesh.position.set(p.x, 0.05 + vehicle.y + bounce, p.z);
+  carMesh.rotation.order = 'YXZ';
   carMesh.rotation.y = -vehicle.heading - vehicle.drift * 0.6;
-  carMesh.rotation.z = vehicle.steer * Math.min(1, Math.abs(vehicle.speed) / 22) * 0.045; // body roll
+  carMesh.rotation.x = vehicle.pitch || 0; // weight transfer
+  carMesh.rotation.z = vehicle.roll || 0; // cornering body roll
   wheelSpin -= (vehicle.speed * dt) / 0.36;
   for (const w of carMesh.userData.wheels) {
     w.tyre.rotation.x = wheelSpin;
@@ -1339,16 +1419,16 @@ function animate(now) {
   shakeTime = Math.max(0, shakeTime - dt);
   const shake = shakeTime > 0 ? (Math.random() - 0.5) * shakeTime * 0.9 : 0;
   if (cameraMode === 2 && started) {
-    camera.position.set(p.x + fwd.x * 0.4, 1.35, p.z + fwd.z * 0.4);
-    camera.lookAt(p.x + fwd.x * 30, 1.1, p.z + fwd.z * 30);
+    camera.position.set(p.x + fwd.x * 0.4, 1.35 + vehicle.y, p.z + fwd.z * 0.4);
+    camera.lookAt(p.x + fwd.x * 30, 1.1 + vehicle.y, p.z + fwd.z * 30);
   } else {
     const dist = cameraMode === 1 ? 7.5 : 11.5;
     const height = cameraMode === 1 ? 3.1 : 4.6;
     const desired = new THREE.Vector3(
-      p.x - camFwd.x * dist, height + shake, p.z - camFwd.z * dist);
+      p.x - camFwd.x * dist, height + shake + vehicle.y, p.z - camFwd.z * dist);
     camPos.lerp(desired, started ? Math.min(1, dt * 4.5) : 1);
     camera.position.copy(camPos);
-    camera.lookAt(p.x + fwd.x * 9, 1.4, p.z + fwd.z * 9);
+    camera.lookAt(p.x + fwd.x * 9, 1.4 + vehicle.y, p.z + fwd.z * 9);
   }
   const targetFov = 62 + Math.min(11, Math.abs(vehicle.speed) * 0.34);
   if (Math.abs(camera.fov - targetFov) > 0.1) {

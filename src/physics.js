@@ -20,7 +20,27 @@ export const VEHICLE = {
 };
 
 export function createVehicleState() {
-  return { speed: 0, steer: 0, heading: 0, drift: 0 };
+  return { speed: 0, steer: 0, heading: 0, drift: 0,
+    y: 0, vy: 0, pitch: 0, roll: 0, accel: 0, airborne: false };
+}
+
+export const GRAVITY = 9.81;
+
+// Vertical physics: gravity, suspension spring/damper over the ground
+// height (bridges, ramps, landing after a jump off a flyover edge).
+export function stepVertical(state, groundY, dt) {
+  state.vy -= GRAVITY * dt;
+  state.y += state.vy * dt;
+  if (state.y <= groundY) {
+    // Landing: suspension absorbs most of it, small rebound, then settle.
+    if (state.vy < -2.2) state.vy = -state.vy * 0.16;
+    else state.vy = 0;
+    state.y = groundY;
+    state.airborne = false;
+  } else {
+    state.airborne = state.y > groundY + 0.15;
+  }
+  return state;
 }
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -60,6 +80,7 @@ export function stepVehicle(state, input, dt, profile = {}) {
     accel -= Math.sign(state.speed) * v.rollingResistance;
   }
 
+  state.accel = accel;
   state.speed = clamp(state.speed + accel * dt, -v.maxReverse, topSpeed);
   // Come to a clean stop instead of creeping forever.
   if (!input.throttle && !input.brake && Math.abs(state.speed) < 0.08) state.speed = 0;
@@ -75,7 +96,11 @@ export function stepVehicle(state, input, dt, profile = {}) {
     v.maxSteerLowSpeed + (v.maxSteerHighSpeed - v.maxSteerLowSpeed) * speedRatio;
   const steerAngle = state.steer * maxSteerAngle * (input.handbrake ? 1.5 : 1);
   let yawRate = (state.speed / v.wheelbase) * Math.tan(steerAngle) * gripMul;
-  yawRate = clamp(yawRate, -v.maxYawRate, v.maxYawRate);
+  // Tyre grip limit: lateral acceleration cannot exceed mu * g.
+  const mu = (input.handbrake ? 0.55 : 0.95) * gripMul;
+  const maxYawByGrip = Math.abs(state.speed) > 0.5 ? (mu * GRAVITY) / Math.abs(state.speed) : v.maxYawRate;
+  yawRate = clamp(yawRate, -Math.min(v.maxYawRate, maxYawByGrip), Math.min(v.maxYawRate, maxYawByGrip));
+  state.yawRate = yawRate;
   state.heading += yawRate * dt;
   // Parking turn: at a standstill the wheel still turns the car slowly,
   // so nose-to-wall never leaves the player permanently stuck.
@@ -87,6 +112,13 @@ export function stepVehicle(state, input, dt, profile = {}) {
   const driftTarget =
     state.steer * clamp(Math.abs(state.speed) / 18, 0, 1) * (input.handbrake ? 0.38 : 0.1);
   state.drift += (driftTarget - state.drift) * Math.min(1, dt * 5);
+
+  // Weight transfer: nose dives under braking, squats under power,
+  // body rolls outward in corners (suspension, not rigid).
+  const pitchTarget = clamp(-state.accel * 0.006, -0.05, 0.07);
+  const rollTarget = clamp((state.yawRate || 0) * state.speed * 0.004, -0.09, 0.09);
+  state.pitch += (pitchTarget - state.pitch) * Math.min(1, dt * 6);
+  state.roll += (rollTarget - state.roll) * Math.min(1, dt * 5);
 
   return state;
 }

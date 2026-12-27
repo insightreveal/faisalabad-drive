@@ -3,8 +3,8 @@
 // drives on the left), stop for red lights and for obstacles ahead.
 // Pedestrians walk the sidewalks. Signals sit at major intersections.
 import * as THREE from 'three';
-import { buildRoadGraph, hashCode } from './city-data.js?v=20261228i';
-import { pickTrafficModel, buildVehicleMesh, nameLabel } from './vehicles.js?v=20261228i';
+import { buildRoadGraph, hashCode } from './city-data.js?v=20261228j';
+import { pickTrafficModel, buildVehicleMesh, nameLabel } from './vehicles.js?v=20261228j';
 
 const TRAFFIC_COUNT = 36;
 const PEDESTRIAN_COUNT = 56;
@@ -284,7 +284,9 @@ export function createLife(data, buildingIndex, playerPos) {
       }
       const p2 = agentPosition(agent, lane) || pos;
       agent.x = p2.x; agent.z = p2.z; agent.heading = p2.heading;
-      agent.mesh.position.set(p2.x, 0.05, p2.z);
+      const deckY = agent.road?.tags?.bridge && agent.road.tags.bridge !== 'no' ? 5.5
+        : Math.max(0, (parseInt(agent.road?.tags?.layer || '0', 10) || 0)) * 5.5;
+      agent.mesh.position.set(p2.x, 0.05 + deckY, p2.z);
       agent.mesh.rotation.y = -p2.heading;
       const labelDist = Math.hypot(p2.x - player.x, p2.z - player.z);
       agent.label.material.opacity = labelDist < 60 ? 1 : labelDist < 120 ? 1 - (labelDist - 60) / 60 : 0;

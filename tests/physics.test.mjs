@@ -1,6 +1,6 @@
 // Run with: node tests/physics.test.mjs
 import assert from 'node:assert';
-import {
+import { stepVertical, GRAVITY,
   VEHICLE,
   createVehicleState,
   stepVehicle,
@@ -93,3 +93,17 @@ for (let i = 0; i < 60; i++) stepVehicle(leftTurn, { throttle: true, left: true 
 assert.ok(leftTurn.heading < -0.15, `left key heading ${leftTurn.heading}`);
 
 console.log('All physics + collision tests passed');
+
+// Vertical physics: falls under gravity, lands, settles on ground.
+{
+  const st = createVehicleState();
+  st.y = 6; st.vy = 0;
+  for (let i = 0; i < 240; i++) stepVertical(st, 0, 1 / 60);
+  assert(Math.abs(st.y) < 0.05 && Math.abs(st.vy) < 0.2, 'lands and settles');
+  const st2 = createVehicleState();
+  st2.y = 0; st2.vy = 0;
+  for (let i = 0; i < 120; i++) stepVertical(st2, 5.5, 1 / 60);
+  assert(st2.y > 5.3, 'suspension lifts onto bridge deck height');
+  assert(GRAVITY === 9.81, 'gravity constant');
+}
+console.log('vertical physics ok');
