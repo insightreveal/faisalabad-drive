@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Faisalabad Drive | Three.js Open World Prototype</title>
+<link rel="stylesheet" href="../../src/three-openworld/style.css">
+</head>
+<body>
+<div id="game"></div>
+<div class="topbar">
+  <div class="brand"><strong>FAISALABAD DRIVE</strong><span>OPEN WORLD · EARLY ACCESS</span></div>
+  <div class="hud"><div><small>SPEED</small><b><span id="speed">0</span> km/h</b></div><div><small>GEAR</small><b id="gear">N</b></div><div><small>MAP DATA</small><b id="mapstate">Not loaded</b></div></div>
+</div>
+<div class="leftpanel">
+  <div class="panelhead">CITY NAVIGATOR</div>
+  <div id="location">Loading location…</div>
+  <div class="muted" id="coords">—</div>
+  <hr>
+  <div class="panelhead">MAP COVERAGE</div>
+  <div id="coverage">Real OpenStreetMap roads and building footprints will load here.</div>
+  <button id="reload">LOAD / RELOAD REAL MAP</button>
+  <div class="muted tiny">Map boundary is only accepted when the source identifies a municipal-level boundary. If OSM does not contain a verified MC boundary, the game will report that rather than silently using the district boundary.</div>
+  <hr>
+  <div class="panelhead">CONTROLS</div>
+  <div class="controls">W / ↑ Accelerate<br>S / ↓ Brake / reverse<br>A D / ← → Steer<br>SPACE Handbrake<br>Mouse drag: orbit · Wheel: zoom</div>
+</div>
+<div class="rightbottom"><canvas id="minimap" width="220" height="160"></canvas><div id="legend">Green = mapped buildings · Grey = mapped roads</div></div>
+<div id="loading" class="modal">
+ <div class="dialog">
+  <div class="eyebrow">REAL CITY DATA · OPEN WORLD</div>
+  <h1>Faisalabad, rebuilt from real map data.</h1>
+  <p>This build replaces the fictional grid with OpenStreetMap road geometry and building footprints. It starts around Ghanta Ghar, then attempts to identify the Municipal Corporation boundary before expanding coverage.</p>
+  <div class="notice">Important: OSM coverage and boundary tagging vary. The game will show the exact boundary source and report if a reliable municipal boundary cannot be verified. Some mapped buildings have no 3D height and will use conservative estimated heights.</div>
+  <button id="start">ENTER CITY</button>
+  <div class="tiny muted">Requires internet for map data and the 3D engine. Attribution: © OpenStreetMap contributors.</div>
+ </div>
+</div>
+<script type="module" src="../../src/three-openworld/main.js"></script>
+</body></html>

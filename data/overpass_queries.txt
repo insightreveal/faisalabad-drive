@@ -1,0 +1,53 @@
+# Faisalabad map-data acquisition queries
+
+All queries use OpenStreetMap / Overpass. Use a municipal boundary only after verifying its name, admin_level, relation members, and agreement with an authoritative MC boundary map.
+
+## 1) Search administrative boundary candidates
+[out:json][timeout:60];
+(
+  relation["boundary"="administrative"]["name"~"Faisalabad",i];
+  way["boundary"="administrative"]["name"~"Faisalabad",i];
+);
+out tags geom;
+
+## 2) Roads and paths within a verified boundary
+# Replace {{AREA_ID}} with the verified Overpass area ID.
+[out:json][timeout:180];
+area({{AREA_ID}})->.a;
+(
+  way(area.a)["highway"];
+);
+out tags geom;
+
+## 3) Buildings within a verified boundary
+[out:json][timeout:180];
+area({{AREA_ID}})->.a;
+(
+  way(area.a)["building"];
+  relation(area.a)["building"];
+);
+out tags geom;
+
+## 4) City points of interest
+[out:json][timeout:120];
+area({{AREA_ID}})->.a;
+(
+  nwr(area.a)["amenity"];
+  nwr(area.a)["shop"];
+  nwr(area.a)["tourism"];
+  nwr(area.a)["leisure"];
+  nwr(area.a)["historic"];
+  nwr(area.a)["public_transport"];
+);
+out center tags;
+
+## 5) Parks, water, land use
+[out:json][timeout:180];
+area({{AREA_ID}})->.a;
+(
+  way(area.a)["leisure"="park"];
+  way(area.a)["landuse"];
+  way(area.a)["natural"="water"];
+  way(area.a)["waterway"];
+);
+out geom;
