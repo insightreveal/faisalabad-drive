@@ -95,12 +95,33 @@ const SHAPES = {
   evo9:        { nose: 0.38, cabinF: 0.30, cabinR: -0.32, roofDrop: 0.14, belt: 0.40 },
 };
 
+let _paintRough = null;
+function paintRoughTex() {
+  if (_paintRough) return _paintRough;
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#8c8c8c'; ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 70; i++) {
+    const x = Math.random() * 256, y = Math.random() * 256, r = 12 + Math.random() * 44;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, Math.random() > 0.5 ? 'rgba(60,60,60,0.55)' : 'rgba(190,190,190,0.5)');
+    g.addColorStop(1, 'rgba(128,128,128,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  _paintRough = new THREE.CanvasTexture(c);
+  _paintRough.wrapS = _paintRough.wrapT = THREE.RepeatWrapping;
+  return _paintRough;
+}
+
 export function buildVehicleMesh(model, colorHex) {
   const g = new THREE.Group();
   const L = model.length, W = model.width, H = model.height;
   const paint = new THREE.MeshPhysicalMaterial({
-    color: colorHex ?? model.colors[0], metalness: 0.25, roughness: 0.32,
-    clearcoat: 0.7, clearcoatRoughness: 0.25 });
+    color: colorHex ?? model.colors[0], metalness: 0.25, roughness: 0.55,
+    roughnessMap: paintRoughTex(), clearcoat: 0.7, clearcoatRoughness: 0.25,
+    clearcoatRoughnessMap: paintRoughTex() });
   const glass = new THREE.MeshPhysicalMaterial({ color: 0x1a2c38, metalness: 0.1,
     roughness: 0.08, clearcoat: 1 });
   const black = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.9 });

@@ -4,10 +4,10 @@
 // steering turns the car (the world does not rotate around a map sprite).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228l';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228l';
-import { createLife } from './life.js?v=20261228l';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228l';
+import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228m';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228m';
+import { createLife } from './life.js?v=20261228m';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228m';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -96,6 +96,30 @@ const groundTex = canvasTexture(256, 256, (ctx, w, h) => {
   noise(ctx, w, h, 800, ['#99947f', '#918c78', '#9e9987'], 3);
 });
 groundTex.repeat.set(220, 220);
+
+// PBR roughness maps: grayscale value-noise (dark = smoother/shinier,
+// bright = rough/matte) so light breaks up naturally on every surface.
+function roughnessTexture(base, patch, blobs = 90) {
+  const tex = canvasTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = base; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < blobs; i++) {
+      const x = Math.random() * w, y = Math.random() * h;
+      const r = 14 + Math.random() * 52;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, patch);
+      g.addColorStop(1, 'rgba(128,128,128,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    noise(ctx, w, h, 900, ['rgba(255,255,255,0.16)', 'rgba(0,0,0,0.16)'], 2);
+  });
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+const roadRough = roughnessTexture('#d9d9d9', 'rgba(70,70,70,0.75)', 70); // damp shiny patches
+const facadeRough = roughnessTexture('#e8e8e8', 'rgba(150,150,150,0.6)', 60);
+const groundRough = roughnessTexture('#f2f2f2', 'rgba(170,170,170,0.55)', 80);
+
 const facadeTex = canvasTexture(256, 256, (ctx, w, h) => {
   ctx.fillStyle = '#f7f3ea'; ctx.fillRect(0, 0, w, h);
   noise(ctx, w, h, 320, ['#f2ecdf', '#ece4d2'], 4);
@@ -197,7 +221,7 @@ for (const tex of FACADE_TEXTURES) { tex.wrapS = tex.wrapT = THREE.RepeatWrappin
 {
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(6000, 6000),
-    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 })
+    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, roughnessMap: groundRough })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.08;
@@ -585,8 +609,8 @@ function buildCity(data) {
     cityGroup.add(mesh);
     return mesh;
   };
-  addMerged(sidewalkGeos, new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 1, side: THREE.DoubleSide }));
-  addMerged(roadGeos, new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.94, side: THREE.DoubleSide }));
+  addMerged(sidewalkGeos, new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 1, roughnessMap: groundRough, side: THREE.DoubleSide }));
+  addMerged(roadGeos, new THREE.MeshStandardMaterial({ map: roadTex, roughness: 1, roughnessMap: roadRough, side: THREE.DoubleSide }));
   addMerged(pathGeos, new THREE.MeshStandardMaterial({ color: 0xb5ab96, roughness: 1, side: THREE.DoubleSide }));
 
   // Buildings merged by colour (facade texture tinted per colour).
@@ -600,7 +624,7 @@ function buildCity(data) {
     if (!byColor.has(key)) byColor.set(key, { color, style, entries: [] });
     byColor.get(key).entries.push({ geo, building: b });
   }
-  const roofMat = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide, vertexColors: true });
+  const roofMat = new THREE.MeshStandardMaterial({ roughness: 1, roughnessMap: groundRough, side: THREE.DoubleSide, vertexColors: true });
   roofColorRanges = [];
   for (const { color, style, entries } of byColor.values()) {
     const lids = [], sides = [], lidOwners = [];
@@ -609,7 +633,7 @@ function buildCity(data) {
       if (lid) { lids.push(lid); lidOwners.push(building); }
       if (side) sides.push(side);
     }
-    const facadeMat = new THREE.MeshStandardMaterial({ map: FACADE_TEXTURES[style], color, roughness: 0.92, side: THREE.DoubleSide });
+    const facadeMat = new THREE.MeshStandardMaterial({ map: FACADE_TEXTURES[style], color, roughness: 1, roughnessMap: facadeRough, side: THREE.DoubleSide });
     facadeMat._own = true;
     if (sides.length) {
       const walls = new THREE.Mesh(mergeGeometries(sides), facadeMat);
@@ -819,7 +843,7 @@ function addTreesAndLights(data) {
       });
       return mergeGeometries(parts);
     };
-    const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
+    const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, roughnessMap: groundRough, flatShading: true });
     const variants = [makeTree(0), makeTree(2), makeTree(4)];
     variants.forEach((geo, v) => {
       const spots = treeSpots.filter((_, i) => i % 3 === v);
