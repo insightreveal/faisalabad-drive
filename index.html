@@ -33,7 +33,7 @@
   </div>
   <div class="panel" id="controls-hint">
     W A S D / Arrows — Drive &nbsp;·&nbsp; Space — Handbrake<br>
-    C — Camera &nbsp;·&nbsp; R — Reset &nbsp;·&nbsp; Esc — Pause
+    C — Camera &nbsp;·&nbsp; G — Change car &nbsp;·&nbsp; R — Reset &nbsp;·&nbsp; Esc — Pause
   </div>
   <button id="pausebtn" class="panel-btn">PAUSE</button>
   <div id="mobile">
@@ -59,6 +59,8 @@
     You drive the car, the camera follows behind you.</p>
     <div class="notice">Early access build. Traffic, pedestrians and missions are coming.
     Building heights without mapped data are estimated. Satellite: Esri World Imagery · Map data © OpenStreetMap contributors.</div>
+    <label class="garage-label" for="carselect">YOUR CAR</label>
+    <select id="carselect"></select>
     <div id="loadbar-wrap"><div id="loadbar"></div></div>
     <div id="loadstatus">Loading real city data…</div>
     <button id="startbtn" disabled>LOADING CITY…</button>

@@ -4,10 +4,10 @@
 // Pedestrians walk the sidewalks. Signals sit at major intersections.
 import * as THREE from 'three';
 import { buildRoadGraph, hashCode } from './city-data.js';
+import { pickTrafficModel, buildVehicleMesh, nameLabel } from './vehicles.js';
 
-const TRAFFIC_COUNT = 34;
+const TRAFFIC_COUNT = 36;
 const PEDESTRIAN_COUNT = 56;
-const CAR_COLORS = [0xd8d8d8, 0x22262b, 0x8a8f96, 0xb02020, 0x2050a0, 0xe8e4da, 0x3a6b4f, 0xc0c6cc, 0x704214, 0x28418c];
 const CLOTHES = [0xf2ede0, 0xd9cfb8, 0x9db4c8, 0x6b7f8f, 0x8a6f52, 0xe6e6e6, 0xb8c4b0, 0x746a5e, 0xa8b8d8, 0xcbb59a];
 
 function headingOf(a, b) {
@@ -24,50 +24,6 @@ export function signalState(heading, timeSec, offset = 0) {
   const nsAxis = Math.abs(Math.cos(heading)) >= Math.abs(Math.sin(heading));
   if (nsAxis) return phase < 10 ? 'green' : phase < 12 ? 'yellow' : 'red';
   return phase >= 12 && phase < 22 ? 'green' : phase >= 22 ? 'yellow' : 'red';
-}
-
-function simpleCar(color, type) {
-  const g = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color, metalness: 0.4, roughness: 0.45 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x1a2830, roughness: 0.25 });
-  const black = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.9 });
-  const add = (geo, mat, x, y, z) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    g.add(m);
-    return m;
-  };
-  if (type === 'rickshaw') {
-    const green = new THREE.MeshStandardMaterial({ color: 0x1e7a3c, roughness: 0.6 });
-    const yellow = new THREE.MeshStandardMaterial({ color: 0xf2c018, roughness: 0.6 });
-    add(new THREE.BoxGeometry(1.35, 0.75, 2.5), green, 0, 0.72, 0.15);
-    add(new THREE.BoxGeometry(1.3, 0.75, 1.25), yellow, 0, 1.42, 0.55); // canopy cabin
-    add(new THREE.BoxGeometry(1.05, 0.5, 0.7), glass, 0, 1.05, -0.95); // driver screen
-    add(new THREE.CylinderGeometry(0.3, 0.3, 0.18, 12), black, 0, 0.3, -1.25).rotation.z = Math.PI / 2;
-    add(new THREE.CylinderGeometry(0.32, 0.32, 0.18, 12), black, -0.62, 0.32, 0.95).rotation.z = Math.PI / 2;
-    add(new THREE.CylinderGeometry(0.32, 0.32, 0.18, 12), black, 0.62, 0.32, 0.95).rotation.z = Math.PI / 2;
-  } else if (type === 'van') {
-    add(new THREE.BoxGeometry(1.95, 1.55, 4.6), paint, 0, 1.12, 0);
-    add(new THREE.BoxGeometry(1.8, 0.62, 0.9), glass, 0, 1.28, -2.05);
-    for (const [x, z] of [[-0.88, -1.55], [0.88, -1.55], [-0.88, 1.55], [0.88, 1.55]]) {
-      add(new THREE.CylinderGeometry(0.38, 0.38, 0.26, 14), black, x, 0.38, z).rotation.z = Math.PI / 2;
-    }
-  } else {
-    add(new THREE.BoxGeometry(1.82, 0.55, 4.3), paint, 0, 0.6, 0);
-    add(new THREE.BoxGeometry(1.62, 0.58, 2.0), glass, 0, 1.12, 0.15);
-    add(new THREE.BoxGeometry(1.68, 0.09, 2.05), paint, 0, 1.45, 0.15);
-    const head = new THREE.MeshStandardMaterial({ color: 0xfff6d8, emissive: 0xffeeb0, emissiveIntensity: 1.1 });
-    const tail = new THREE.MeshStandardMaterial({ color: 0xb01818, emissive: 0xd02020, emissiveIntensity: 0.8 });
-    add(new THREE.BoxGeometry(0.4, 0.15, 0.06), head, -0.6, 0.72, -2.16);
-    add(new THREE.BoxGeometry(0.4, 0.15, 0.06), head, 0.6, 0.72, -2.16);
-    add(new THREE.BoxGeometry(0.44, 0.14, 0.06), tail, -0.58, 0.74, 2.16);
-    add(new THREE.BoxGeometry(0.44, 0.14, 0.06), tail, 0.58, 0.74, 2.16);
-    for (const [x, z] of [[-0.84, -1.4], [0.84, -1.4], [-0.84, 1.4], [0.84, 1.4]]) {
-      add(new THREE.CylinderGeometry(0.35, 0.35, 0.26, 14), black, x, 0.35, z).rotation.z = Math.PI / 2;
-    }
-  }
-  return g;
 }
 
 export function createLife(data, buildingIndex, playerPos) {
@@ -176,11 +132,21 @@ export function createLife(data, buildingIndex, playerPos) {
   // --- Traffic ---
   const traffic = [];
   for (let i = 0; i < TRAFFIC_COUNT; i++) {
-    const type = i % 5 === 3 ? 'rickshaw' : i % 7 === 5 ? 'van' : 'car';
-    const mesh = simpleCar(CAR_COLORS[i % CAR_COLORS.length], type);
+    const model = pickTrafficModel();
+    const color = model.colors[Math.floor(Math.random() * model.colors.length)];
+    const mesh = buildVehicleMesh(model, color);
+    const label = nameLabel(model.name);
+    label.position.y = model.height + 0.85;
+    mesh.add(label);
     group.add(mesh);
-    const agent = { mesh, type, fromId: null, toId: null, road: null, t: 0, speed: 0, heading: 0, x: 0, z: 0 };
-    const edge = randomEdgeNear(playerPos, 28, 430, (r) => r.width >= 6);
+    const agent = { mesh, label, model, type: model.style, name: model.name,
+      radius: mesh.userData.radius, fromId: null, toId: null, road: null,
+      t: 0, speed: 0, heading: 0, x: 0, z: 0 };
+    const filter = model.style === 'bus'
+      ? (r) => ['primary', 'secondary', 'tertiary'].includes(r.class)
+      : (r) => r.width >= 6;
+    agent.filter = filter;
+    const edge = randomEdgeNear(playerPos, 28, 430, filter);
     if (edge) {
       agent.fromId = edge.from.id; agent.toId = edge.to.id; agent.road = edge.road;
       agent.t = Math.random() * 20;
@@ -232,16 +198,16 @@ export function createLife(data, buildingIndex, playerPos) {
     }
     // Traffic
     for (const agent of traffic) {
-      if (!agent.fromId) { respawn(agent, player, (r) => r.width >= 6, 50, 430); continue; }
+      if (!agent.fromId) { respawn(agent, player, agent.filter, 50, 430); continue; }
       const lane = -Math.min(agent.road.width / 4, 2.3); // left-hand traffic
       let pos = agentPosition(agent, lane);
       if (!pos) { respawn(agent, player, (r) => r.width >= 6); continue; }
       if (Math.hypot(pos.x - player.x, pos.z - player.z) > 620) {
-        respawn(agent, player, (r) => r.width >= 6);
+        respawn(agent, player, agent.filter);
         pos = agentPosition(agent, lane);
         if (!pos) continue;
       }
-      let target = classSpeed(agent.road.class) * (agent.type === 'rickshaw' ? 0.72 : 1);
+      let target = classSpeed(agent.road.class) * Math.min(1.15, agent.model.profile.topSpeed);
       // Stop for red/yellow at a signalised junction ahead.
       const signal = signalByNode.get(agent.toId);
       if (signal && pos.remaining < 13 && pos.remaining > 2.5) {
@@ -264,12 +230,14 @@ export function createLife(data, buildingIndex, playerPos) {
       agent.t += agent.speed * dt;
       agent.heading = pos.heading;
       if (agent.t >= pos.len) {
-        if (!chooseNext(agent)) respawn(agent, player, (r) => r.width >= 6);
+        if (!chooseNext(agent)) respawn(agent, player, agent.filter);
       }
       const p2 = agentPosition(agent, lane) || pos;
       agent.x = p2.x; agent.z = p2.z; agent.heading = p2.heading;
       agent.mesh.position.set(p2.x, 0.05, p2.z);
       agent.mesh.rotation.y = -p2.heading;
+      const labelDist = Math.hypot(p2.x - player.x, p2.z - player.z);
+      agent.label.material.opacity = labelDist < 85 ? Math.max(0, 1 - labelDist / 85) : 0;
     }
     // Pedestrians
     pedestrians.forEach((agent, i) => {
@@ -305,6 +273,9 @@ export function createLife(data, buildingIndex, playerPos) {
     group,
     update,
     traffic,
+    pedestrians,
+    signalObstacles: signals.map((s) => ({ x: s.x + 7.5, z: s.z + 7.5, radius: 0.45 }))
+      .concat(signals.map((s) => ({ x: s.x - 7.5, z: s.z - 7.5, radius: 0.45 }))),
     counts: { traffic: traffic.length, pedestrians: pedestrians.length, signals: signals.length },
   };
 }

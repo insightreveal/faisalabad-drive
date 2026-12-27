@@ -7,11 +7,12 @@ import {
   pointInPolygon,
   BuildingIndex,
   resolveMove,
+  resolveCircleObstacle,
 } from '../src/physics.js';
 
 const dt = 1 / 60;
-const run = (state, input, seconds) => {
-  for (let t = 0; t < seconds; t += dt) stepVehicle(state, input, dt);
+const run = (state, input, seconds, profile) => {
+  for (let t = 0; t < seconds; t += dt) stepVehicle(state, input, dt, profile);
   return state;
 };
 
@@ -67,5 +68,17 @@ assert.ok(blocked.lat < 31.418, 'car does not enter the building');
 
 const free = resolveMove(index, { lng: 73.085, lat: 31.418 }, { lng: 73.0851, lat: 31.4181 }, 0);
 assert.ok(!free.collided && free.lng === 73.0851, 'free move passes through');
+
+
+// Vehicle profiles: a Mehran-profile car is slower than an M5-profile car.
+const mehran = run(createVehicleState(), { throttle: true }, 15, { accel: 0.55, topSpeed: 0.72, grip: 0.8 });
+const m5 = run(createVehicleState(), { throttle: true }, 15, { accel: 1.65, topSpeed: 1.5, grip: 1.22 });
+assert.ok(mehran.speed < 26 && m5.speed > mehran.speed + 12, `profiles ${mehran.speed} vs ${m5.speed}`);
+
+// Circle obstacles push the car out instead of letting it pass through.
+const pushed = resolveCircleObstacle(1, 0, 1.2, { x: 0, z: 0, radius: 2 });
+assert.ok(pushed.hit && Math.hypot(pushed.x, pushed.z) >= 3.19, 'pushed out of obstacle');
+const clear = resolveCircleObstacle(10, 0, 1.2, { x: 0, z: 0, radius: 2 });
+assert.ok(!clear.hit, 'far obstacle does not collide');
 
 console.log('All physics + collision tests passed');

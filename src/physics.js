@@ -28,7 +28,10 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // input: { throttle, brake, left, right, handbrake } booleans.
 // Mutates and returns state. speed is m/s (negative = reverse),
 // heading is radians clockwise from north.
-export function stepVehicle(state, input, dt) {
+export function stepVehicle(state, input, dt, profile = {}) {
+  const accelMul = profile.accel ?? 1;
+  const topSpeed = VEHICLE.maxSpeed * (profile.topSpeed ?? 1);
+  const gripMul = profile.grip ?? 1;
   const v = VEHICLE;
   if (dt <= 0) return state;
 
@@ -36,8 +39,8 @@ export function stepVehicle(state, input, dt) {
   let accel = 0;
   if (input.throttle) {
     // Engine force tapers as speed approaches top speed.
-    const taper = clamp(1 - Math.max(0, state.speed) / v.maxSpeed, 0, 1);
-    accel += v.engineAccel * (0.25 + 0.75 * taper);
+    const taper = clamp(1 - Math.max(0, state.speed) / topSpeed, 0, 1);
+    accel += v.engineAccel * accelMul * (0.25 + 0.75 * taper);
     if (state.speed < 0) accel += v.brakeDecel * 0.6; // throttle brakes reverse
   }
   if (input.brake) {
@@ -57,7 +60,7 @@ export function stepVehicle(state, input, dt) {
     accel -= Math.sign(state.speed) * v.rollingResistance;
   }
 
-  state.speed = clamp(state.speed + accel * dt, -v.maxReverse, v.maxSpeed);
+  state.speed = clamp(state.speed + accel * dt, -v.maxReverse, topSpeed);
   // Come to a clean stop instead of creeping forever.
   if (!input.throttle && !input.brake && Math.abs(state.speed) < 0.08) state.speed = 0;
 
@@ -67,11 +70,11 @@ export function stepVehicle(state, input, dt) {
   state.steer += (target - state.steer) * Math.min(1, dt * steerRate);
   if (Math.abs(state.steer) < 0.001) state.steer = 0;
 
-  const speedRatio = clamp(Math.abs(state.speed) / v.maxSpeed, 0, 1);
+  const speedRatio = clamp(Math.abs(state.speed) / topSpeed, 0, 1);
   const maxSteerAngle =
     v.maxSteerLowSpeed + (v.maxSteerHighSpeed - v.maxSteerLowSpeed) * speedRatio;
   const steerAngle = state.steer * maxSteerAngle * (input.handbrake ? 1.5 : 1);
-  let yawRate = (state.speed / v.wheelbase) * Math.tan(steerAngle);
+  let yawRate = (state.speed / v.wheelbase) * Math.tan(steerAngle) * gripMul;
   yawRate = clamp(yawRate, -v.maxYawRate, v.maxYawRate);
   state.heading += yawRate * dt;
 
@@ -144,8 +147,8 @@ export class BuildingIndex {
     const fwd = [Math.sin(heading), Math.cos(heading)]; // east, north
     const right = [Math.cos(heading), -Math.sin(heading)];
     const pts = [[lng, lat]];
-    for (const f of [-VEHICLE.halfLength, VEHICLE.halfLength]) {
-      for (const r of [-VEHICLE.halfWidth, VEHICLE.halfWidth]) {
+    for (const f of [-VEHICLE.halfLength, 0, VEHICLE.halfLength]) {
+      for (const r of [-VEHICLE.halfWidth, 0, VEHICLE.halfWidth]) {
         const east = fwd[0] * f + right[0] * r;
         const north = fwd[1] * f + right[1] * r;
         pts.push([lng + east / metersPerDegLng(lat), lat + north / METERS_PER_DEG_LAT]);
@@ -185,4 +188,17 @@ export function resolveMove(index, from, to, heading) {
     return { lng: from.lng, lat: to.lat, collided: true, slid: true };
   }
   return { lng: from.lng, lat: from.lat, collided: true, slid: false };
+}
+
+// Circle obstacle collision (trees, signals, tower, other vehicles):
+// push the car out along the contact normal so it can never pass through.
+// Returns { x, z, hit, nx, nz } in world metres.
+export function resolveCircleObstacle(x, z, carRadius, obstacle) {
+  const dx = x - obstacle.x, dz = z - obstacle.z;
+  const minDist = carRadius + obstacle.radius;
+  const distSq = dx * dx + dz * dz;
+  if (distSq >= minDist * minDist) return { x, z, hit: false, nx: 0, nz: 0 };
+  const dist = Math.sqrt(distSq) || 0.001;
+  const nx = dx / dist, nz = dz / dist;
+  return { x: obstacle.x + nx * minDist, z: obstacle.z + nz * minDist, hit: true, nx, nz };
 }

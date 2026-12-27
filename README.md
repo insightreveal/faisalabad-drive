@@ -33,6 +33,7 @@ Best on desktop Chrome or Edge. Internet is required for live map data.
 | --- | --- |
 | `index.html` + `src/main.js` + `src/style.css` | **Main 3D game** — Three.js chase-camera driving on real OSM roads/buildings streamed from the OSM API, minimap, day lighting and shadows |
 | `src/city-data.js` | OSM XML parser + projection + road graph + nearest-road logic (unit-tested) |
+| `src/vehicles.js` | Named vehicle fleet with real proportions: Mehran, Alto, Cultus, Swift, Wagon R, Honda City, Corolla Grande, Mercedes E-Class, BMW 5/M5, Audi A6, Range Rover Sport, Fortuner, Land Cruiser V8, Prado, Hilux Revo, Civic EK, Lancer Evolution IX, rickshaw and bus — player garage selection + traffic fleet |
 | `src/life.js` | Living city: traffic (cars/rickshaws/vans on the real road graph, left-hand traffic), pedestrians on sidewalks, traffic signals at major intersections |
 | `src/physics.js` | Vehicle physics (engine taper, drag, brake/reverse, handbrake drift, speed-sensitive steering) and building collision against real OSM footprints — pure functions, unit-tested |
 | `tests/physics.test.mjs` | Physics + collision tests — run with `node tests/physics.test.mjs` |

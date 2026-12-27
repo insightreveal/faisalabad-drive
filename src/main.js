@@ -4,9 +4,10 @@
 // steering turns the car (the world does not rotate around a map sprite).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createVehicleState, stepVehicle, BuildingIndex, resolveMove } from './physics.js';
+import { createVehicleState, stepVehicle, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js';
 import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode } from './city-data.js';
 import { createLife } from './life.js';
+import { VEHICLE_MODELS, buildVehicleMesh } from './vehicles.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -204,6 +205,7 @@ let cityData = { roads: [], buildings: [], areas: [] };
 let buildingIndex = new BuildingIndex();
 let cityCenter = { lat: ORIGIN.lat, lng: ORIGIN.lng };
 let cityLoading = false;
+let obstacleCircles = [];
 
 // Flat ribbon along a polyline (road surface / sidewalk).
 function ribbonGeometry(points, width, y, vScale = 7) {
@@ -294,6 +296,7 @@ function disposeGroup(group) {
 
 function buildCity(data) {
   disposeGroup(cityGroup);
+  obstacleCircles = [{ x: 0, z: 0, radius: 6.8, kind: 'Ghanta Ghar' }];
   cityData = data;
   buildingIndex = new BuildingIndex();
   for (const b of data.buildings) buildingIndex.addBuilding(b.ring);
@@ -400,8 +403,8 @@ function addTreesAndLights(data) {
       const tx = a.x + (-dz) * off * side, tz = a.z + dx * off * side;
       const ll = unproject(tx, tz);
       if (buildingIndex.collides(ll.lng, ll.lat, 0)) continue;
-      if (major && lightSpots.length < 260) lightSpots.push({ x: tx, z: tz });
-      else if (treeSpots.length < 420) treeSpots.push({ x: tx, z: tz, s: 0.8 + hashCode(road.id + 't' + i) * 0.7 });
+      if (major && lightSpots.length < 260) { lightSpots.push({ x: tx, z: tz }); obstacleCircles.push({ x: tx, z: tz, radius: 0.32, kind: 'streetlight' }); }
+      else if (treeSpots.length < 420) { treeSpots.push({ x: tx, z: tz, s: 0.8 + hashCode(road.id + 't' + i) * 0.7 }); obstacleCircles.push({ x: tx, z: tz, radius: 0.42, kind: 'tree' }); }
     }
   }
   const dummy = new THREE.Object3D();
@@ -473,61 +476,35 @@ function addGhantaGhar() {
   cityGroup.add(g);
 }
 
-// ---------- Car ----------
-function buildCar() {
-  const car = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color: 0x1668b4, metalness: 0.55, roughness: 0.32 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x18262e, metalness: 0.4, roughness: 0.18 });
-  const black = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.9 });
-  const chrome = new THREE.MeshStandardMaterial({ color: 0xc9d2d8, metalness: 0.85, roughness: 0.25 });
-
-  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, y, z);
-    mesh.rotation.set(rx, ry, rz);
-    mesh.castShadow = true;
-    car.add(mesh);
-    return mesh;
-  };
-  // Model faces -z (front at negative z), matching heading 0 = north.
-  add(new THREE.BoxGeometry(1.86, 0.52, 4.4), paint, 0, 0.58, 0); // lower body
-  add(new THREE.BoxGeometry(1.78, 0.34, 1.15), paint, 0, 0.82, -1.72, -0.1); // bonnet slope
-  add(new THREE.BoxGeometry(1.66, 0.62, 2.05), glass, 0, 1.12, 0.18); // cabin glass
-  add(new THREE.BoxGeometry(1.72, 0.1, 2.15), paint, 0, 1.46, 0.18); // roof
-  add(new THREE.BoxGeometry(1.9, 0.3, 0.35), black, 0, 0.42, -2.18); // front bumper
-  add(new THREE.BoxGeometry(1.9, 0.3, 0.35), black, 0, 0.42, 2.18); // rear bumper
-  add(new THREE.BoxGeometry(1.1, 0.22, 0.08), black, 0, 0.66, -2.24); // grille
-  const headMat = new THREE.MeshStandardMaterial({ color: 0xfff6d8, emissive: 0xffeeb0, emissiveIntensity: 1.4 });
-  const tailMat = new THREE.MeshStandardMaterial({ color: 0xb01818, emissive: 0xd02020, emissiveIntensity: 0.9 });
-  add(new THREE.BoxGeometry(0.42, 0.16, 0.07), headMat, -0.62, 0.72, -2.23);
-  add(new THREE.BoxGeometry(0.42, 0.16, 0.07), headMat, 0.62, 0.72, -2.23);
-  add(new THREE.BoxGeometry(0.46, 0.15, 0.07), tailMat, -0.6, 0.74, 2.23);
-  add(new THREE.BoxGeometry(0.46, 0.15, 0.07), tailMat, 0.6, 0.74, 2.23);
-  add(new THREE.BoxGeometry(0.62, 0.18, 0.04), chrome, 0, 0.45, 2.37); // plate
-  add(new THREE.BoxGeometry(0.1, 0.16, 0.3), paint, -0.98, 1.08, -0.72); // mirrors
-  add(new THREE.BoxGeometry(0.1, 0.16, 0.3), paint, 0.98, 1.08, -0.72);
-  add(new THREE.BoxGeometry(1.6, 0.07, 0.34), paint, 0, 1.08, 2.12); // spoiler
-
-  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.27, 20);
-  const hubGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.29, 12);
-  const wheels = [];
-  for (const [x, z, front] of [[-0.86, -1.42, true], [0.86, -1.42, true], [-0.86, 1.42, false], [0.86, 1.42, false]]) {
-    const pivot = new THREE.Group();
-    pivot.position.set(x, 0.36, z);
-    const tyre = new THREE.Mesh(wheelGeo, black);
-    tyre.rotation.z = Math.PI / 2;
-    tyre.castShadow = true;
-    const hub = new THREE.Mesh(hubGeo, chrome);
-    hub.rotation.z = Math.PI / 2;
-    pivot.add(tyre, hub);
-    car.add(pivot);
-    wheels.push({ pivot, tyre, hub, front });
+// ---------- Player car (garage selection) ----------
+let playerModel = VEHICLE_MODELS.find((m) => m.id === 'corolla') || VEHICLE_MODELS[0];
+let carMesh = null;
+function setPlayerCar(modelId) {
+  const model = VEHICLE_MODELS.find((m) => m.id === modelId) || VEHICLE_MODELS[0];
+  playerModel = model;
+  if (carMesh) {
+    scene.remove(carMesh);
+    carMesh.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   }
-  car.userData.wheels = wheels;
-  return car;
+  carMesh = buildVehicleMesh(model, model.colors[0]);
+  scene.add(carMesh);
+  const sel = document.querySelector('#carselect');
+  if (sel) sel.value = model.id;
 }
-const carMesh = buildCar();
-scene.add(carMesh);
+setPlayerCar(params.get('car') || 'corolla');
+{
+  const sel = document.querySelector('#carselect');
+  if (sel) {
+    for (const model of VEHICLE_MODELS) {
+      const opt = document.createElement('option');
+      opt.value = model.id;
+      opt.textContent = model.name;
+      sel.appendChild(opt);
+    }
+    sel.value = playerModel.id;
+    sel.addEventListener('change', () => setPlayerCar(sel.value));
+  }
+}
 
 // ---------- Game state ----------
 const vehicle = createVehicleState();
@@ -640,6 +617,12 @@ addEventListener('keydown', (e) => {
   if (!started) return;
   if (e.code === 'Escape' || e.code === 'KeyP') togglePause();
   if (e.code === 'KeyR') { spawnOnRoad(); toast('Back at Ghanta Ghar'); }
+  if (e.code === 'KeyG') {
+    const idx = VEHICLE_MODELS.findIndex((m) => m.id === playerModel.id);
+    const next = VEHICLE_MODELS[(idx + 1) % VEHICLE_MODELS.length];
+    setPlayerCar(next.id);
+    toast(next.name);
+  }
   if (e.code === 'KeyC') {
     cameraMode = (cameraMode + 1) % 3;
     toast(['Chase camera', 'Close camera', 'Hood camera'][cameraMode]);
@@ -749,7 +732,7 @@ function animate(now) {
       right: !!(keys.KeyD || keys.ArrowRight),
       handbrake: !!keys.Space,
     };
-    stepVehicle(vehicle, input, dt);
+    stepVehicle(vehicle, input, dt, playerModel.profile);
 
     // Off-road resistance: grass/dirt is slower than asphalt.
     const near = nearestRoad(cityData.roads, carPos.x, carPos.z);
@@ -764,7 +747,7 @@ function animate(now) {
 
     // Move with building collision (substeps prevent tunnelling).
     const distance = vehicle.speed * dt;
-    const steps = Math.max(1, Math.ceil(Math.abs(distance) / 1.1));
+    const steps = Math.max(1, Math.ceil(Math.abs(distance) / 0.55));
     let impact = null;
     for (let i = 0; i < steps; i++) {
       const stepM = distance / steps;
@@ -787,18 +770,59 @@ function animate(now) {
     }
 
     // Living city: traffic, pedestrians, signals.
-    if (life) {
-      life.update(dt, carPos, now / 1000);
-      for (const agent of life.traffic) {
-        const d = Math.hypot(agent.x - carPos.x, agent.z - carPos.z);
-        if (d < 3.1 && Math.abs(vehicle.speed) > 2 && now - lastImpactToast > 1600) {
-          lastImpactToast = now;
-          vehicle.speed *= 0.35;
-          shakeTime = 0.35;
-          toast('Traffic collision!');
-          break;
+    if (life) life.update(dt, carPos, now / 1000);
+
+    // Solid world: nothing can be driven through — buildings (above),
+    // traffic, trees, streetlights, signals and the Ghanta Ghar tower.
+    {
+      let px = project(carLat, carLng).x;
+      let pz = project(carLat, carLng).z;
+      const carRadius = Math.max(playerModel.width * 0.52, playerModel.length * 0.34);
+      const solids = [...obstacleCircles, ...(life ? life.signalObstacles : [])];
+      for (const ob of solids) {
+        if (Math.abs(ob.x - px) > 14 || Math.abs(ob.z - pz) > 14) continue;
+        const res = resolveCircleObstacle(px, pz, carRadius, ob);
+        if (res.hit) {
+          px = res.x; pz = res.z;
+          if (Math.abs(vehicle.speed) > 3 && now - lastImpactToast > 1600) {
+            lastImpactToast = now;
+            toast(`Hit a ${ob.kind || 'signal'}!`);
+          }
+          vehicle.speed *= 0.3;
+          shakeTime = Math.max(shakeTime, 0.3);
         }
       }
+      if (life) {
+        for (const agent of life.traffic) {
+          const ob = { x: agent.x, z: agent.z, radius: agent.model.length * 0.36 };
+          if (Math.abs(ob.x - px) > 16 || Math.abs(ob.z - pz) > 16) continue;
+          const res = resolveCircleObstacle(px, pz, carRadius, ob);
+          if (res.hit) {
+            px = res.x; pz = res.z;
+            agent.speed *= 0.35;
+            if (Math.abs(vehicle.speed) > 2 && now - lastImpactToast > 1600) {
+              lastImpactToast = now;
+              toast(`Hit a ${agent.name}!`);
+            }
+            vehicle.speed *= 0.32;
+            shakeTime = Math.max(shakeTime, 0.35);
+          }
+        }
+        for (const ped of life.pedestrians) {
+          const d = Math.hypot(ped.x - px, ped.z - pz);
+          if (d < 2.4 && Math.abs(vehicle.speed) > 3) {
+            ped.side *= -1; // pedestrian jumps aside
+            ped.t += 2.5;
+            vehicle.speed *= 0.82;
+            if (now - lastImpactToast > 2000) {
+              lastImpactToast = now;
+              toast('Pedestrian dodged!');
+            }
+          }
+        }
+      }
+      const ll = unproject(px, pz);
+      carLat = ll.lat; carLng = ll.lng;
     }
 
     // Stream the next city chunk before reaching the edge.
@@ -810,7 +834,9 @@ function animate(now) {
 
   // Place car in the world. Steering turns the car itself.
   const p = project(carLat, carLng);
-  carMesh.position.set(p.x, 0.05, p.z);
+  const bounce = started && !paused && Math.abs(vehicle.speed) > 2
+    ? Math.abs(Math.sin(now * 0.02)) * 0.02 * Math.min(1, Math.abs(vehicle.speed) / 18) : 0;
+  carMesh.position.set(p.x, 0.05 + bounce, p.z);
   carMesh.rotation.y = -vehicle.heading - vehicle.drift * 0.6;
   carMesh.rotation.z = vehicle.steer * Math.min(1, Math.abs(vehicle.speed) / 22) * 0.045; // body roll
   wheelSpin -= (vehicle.speed * dt) / 0.36;
@@ -854,7 +880,10 @@ function animate(now) {
   if (started && hudTick > 0.08) {
     hudTick = 0;
     $('#speed').textContent = Math.round(Math.abs(vehicle.speed) * 3.6);
-    $('#gear').textContent = vehicle.speed < -0.2 ? 'R' : vehicle.speed > 0.2 ? 'D' : 'N';
+    const kmh = Math.abs(vehicle.speed) * 3.6;
+    $('#gear').textContent = vehicle.speed < -0.2 ? 'R'
+      : vehicle.speed <= 0.2 ? 'N'
+      : 'D' + (kmh < 22 ? 1 : kmh < 42 ? 2 : kmh < 68 ? 3 : kmh < 98 ? 4 : 5);
     drawMinimap(p.x, p.z);
   }
 
@@ -872,6 +901,7 @@ window.__faisalabadDrive = {
       pedestrians: life ? life.counts.pedestrians : 0,
       signals: life ? life.counts.signals : 0,
       satellite: !!satelliteMesh,
+      playerCar: playerModel.name,
       speedKmh: Math.round(Math.abs(vehicle.speed) * 3.6),
       headingDeg: Math.round(((vehicle.heading * 180) / Math.PI + 360) % 360),
       lat: carLat, lng: carLng,
