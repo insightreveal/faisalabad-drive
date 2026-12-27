@@ -32,7 +32,8 @@ Best on desktop Chrome or Edge. Internet is required for live map data.
 | Path | What it is |
 | --- | --- |
 | `index.html` + `src/main.js` + `src/style.css` | **Main 3D game** — Three.js chase-camera driving on real OSM roads/buildings streamed from the OSM API, minimap, day lighting and shadows |
-| `src/city-data.js` | OSM XML parser + projection + nearest-road logic (unit-tested) |
+| `src/city-data.js` | OSM XML parser + projection + road graph + nearest-road logic (unit-tested) |
+| `src/life.js` | Living city: traffic (cars/rickshaws/vans on the real road graph, left-hand traffic), pedestrians on sidewalks, traffic signals at major intersections |
 | `src/physics.js` | Vehicle physics (engine taper, drag, brake/reverse, handbrake drift, speed-sensitive steering) and building collision against real OSM footprints — pure functions, unit-tested |
 | `tests/physics.test.mjs` | Physics + collision tests — run with `node tests/physics.test.mjs` |
 | `prototypes/three-openworld/` + `src/three-openworld/` | Experimental Three.js renderer — loads real OSM roads and building footprints via the Overpass API and extrudes them in 3D |
@@ -64,11 +65,11 @@ Pushing to `main` updates the live URL above.
 
 ## Map data and honest limitations
 
-- Map data is © OpenStreetMap contributors, available under the Open Database
+- Satellite ground imagery: Esri World Imagery. Map data is © OpenStreetMap contributors, available under the Open Database
   License (ODbL): https://www.openstreetmap.org/copyright — attribution is
   shown in-game and must remain visible.
-- This is an early playable prototype, not a finished simulator: traffic AI,
-  pedestrians, missions and interiors are future work (see
+- This is an early playable prototype, not a finished simulator: missions,
+  interiors and a verified municipal boundary are future work (see
   `docs/ROADMAP.md`). Building collision is active against real mapped OSM
   footprints; unmapped buildings cannot collide. City data streams in
   ~2.3 km chunks from the OSM API as you drive.

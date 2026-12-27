@@ -144,7 +144,7 @@ function tileBounds(x, y, z) {
   return { lngW, lngE, latN, latS };
 }
 async function loadSatellite(centerLat, centerLng) {
-  const z = 17, span = 3; // 7x7 tiles, ~1.8 km, ~1 m per pixel
+  const z = 17, span = 2; // 5x5 tiles, ~1.3 km, ~1 m per pixel
   const center = tileXY(centerLat, centerLng, z);
   const size = (span * 2 + 1) * 256;
   const canvas = document.createElement('canvas');
@@ -265,6 +265,25 @@ function buildingGeometry(building) {
   return geo;
 }
 
+
+// ExtrudeGeometry has 2 groups (lid, side). mergeGeometries(useGroups=true)
+// would create one group per building, breaking a 2-material array — so
+// split each building into lid and side geometries and merge those sets.
+function splitByGroup(geo) {
+  const parts = [];
+  for (const group of geo.groups) {
+    const part = new THREE.BufferGeometry();
+    for (const name of Object.keys(geo.attributes)) {
+      const attr = geo.attributes[name];
+      const itemSize = attr.itemSize;
+      const slice = attr.array.slice(group.start * itemSize, (group.start + group.count) * itemSize);
+      part.setAttribute(name, new THREE.BufferAttribute(slice, itemSize));
+    }
+    parts[group.materialIndex] = part;
+  }
+  return parts; // [lid, side]
+}
+
 function disposeGroup(group) {
   group.traverse((obj) => {
     if (obj.geometry) obj.geometry.dispose();
@@ -326,14 +345,28 @@ function buildCity(data) {
     if (!byColor.has(color)) byColor.set(color, []);
     byColor.get(color).push(geo);
   }
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x8d8474, roughness: 1 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x8d8474, roughness: 1, side: THREE.DoubleSide });
   for (const [color, geos] of byColor) {
-    const facadeMat = new THREE.MeshStandardMaterial({ map: facadeTex, color, roughness: 0.92 });
+    const lids = [], sides = [];
+    for (const geo of geos) {
+      const [lid, side] = splitByGroup(geo);
+      if (lid) lids.push(lid);
+      if (side) sides.push(side);
+    }
+    const facadeMat = new THREE.MeshStandardMaterial({ map: facadeTex, color, roughness: 0.92, side: THREE.DoubleSide });
     facadeMat._own = true;
-    const mesh = new THREE.Mesh(mergeGeometries(geos, true), [roofMat, facadeMat]);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    cityGroup.add(mesh);
+    if (sides.length) {
+      const walls = new THREE.Mesh(mergeGeometries(sides), facadeMat);
+      walls.castShadow = true;
+      walls.receiveShadow = true;
+      cityGroup.add(walls);
+    }
+    if (lids.length) {
+      const roofs = new THREE.Mesh(mergeGeometries(lids), roofMat);
+      roofs.castShadow = true;
+      roofs.receiveShadow = true;
+      cityGroup.add(roofs);
+    }
   }
 
   addTreesAndLights(data);
@@ -515,11 +548,16 @@ function toast(msg) {
 }
 
 function spawnOnRoad() {
-  const near = nearestRoad(cityData.roads, 0, 0);
+  // Spawn ~85 m south of Ghanta Ghar so the tower is ahead in view and the
+  // chase camera is not buried inside the landmark.
+  const near = nearestRoad(cityData.roads, 0, 85) || nearestRoad(cityData.roads, 0, 0);
   if (near) {
     const ll = unproject(near.x, near.z);
     carLat = ll.lat; carLng = ll.lng;
     vehicle.heading = near.heading;
+    const toTower = { x: -near.x, z: -near.z };
+    const fwd = { x: Math.sin(vehicle.heading), z: -Math.cos(vehicle.heading) };
+    if (fwd.x * toTower.x + fwd.z * toTower.z < 0) vehicle.heading += Math.PI;
   } else {
     carLat = ORIGIN.lat; carLng = ORIGIN.lng; vehicle.heading = 0;
   }
@@ -565,9 +603,10 @@ async function loadCity(centerLat, centerLng, firstLoad = false) {
     await new Promise((r) => setTimeout(r, 30)); // let the bar paint
     const data = parseOSM(xml);
     if (data.roads.length < 10) throw new Error('Map data looks empty');
-    setLoad(82, 'Loading satellite imagery of Faisalabad…');
-    await loadSatellite(centerLat, centerLng).catch(() => false);
     buildCity(data);
+    // Satellite loads in the background so the game starts fast; the
+    // photo ground fades in under the city when its tiles arrive.
+    loadSatellite(centerLat, centerLng).catch(() => false);
     cityCenter = { lat: centerLat, lng: centerLng };
     cityReady = true;
     setLoad(100, `City ready · ${data.roads.length} roads · ${data.buildings.length} buildings`);

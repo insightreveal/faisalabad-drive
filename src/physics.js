@@ -15,8 +15,8 @@ export const VEHICLE = {
   maxSteerLowSpeed: 0.55, // rad of front-wheel angle at parking speed
   maxSteerHighSpeed: 0.035, // rad at top speed (stability, wide turning radius)
   maxYawRate: 1.25, // rad/s cap
-  halfWidth: 0.9, // m, collision footprint
-  halfLength: 2.1, // m, collision footprint
+  halfWidth: 0.78, // m, collision footprint
+  halfLength: 1.95, // m, collision footprint
 };
 
 export function createVehicleState() {

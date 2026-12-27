@@ -130,7 +130,7 @@ export function parseOSM(xmlText, origin = ORIGIN) {
   return { roads, buildings, areas };
 }
 
-export function bboxAround(lat, lng, halfLatDeg = 0.0105, halfLngDeg = 0.0125) {
+export function bboxAround(lat, lng, halfLatDeg = 0.0085, halfLngDeg = 0.010) {
   return {
     minLat: lat - halfLatDeg, maxLat: lat + halfLatDeg,
     minLng: lng - halfLngDeg, maxLng: lng + halfLngDeg,

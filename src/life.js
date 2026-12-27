@@ -5,8 +5,8 @@
 import * as THREE from 'three';
 import { buildRoadGraph, hashCode } from './city-data.js';
 
-const TRAFFIC_COUNT = 26;
-const PEDESTRIAN_COUNT = 42;
+const TRAFFIC_COUNT = 34;
+const PEDESTRIAN_COUNT = 56;
 const CAR_COLORS = [0xd8d8d8, 0x22262b, 0x8a8f96, 0xb02020, 0x2050a0, 0xe8e4da, 0x3a6b4f, 0xc0c6cc, 0x704214, 0x28418c];
 const CLOTHES = [0xf2ede0, 0xd9cfb8, 0x9db4c8, 0x6b7f8f, 0x8a6f52, 0xe6e6e6, 0xb8c4b0, 0x746a5e, 0xa8b8d8, 0xcbb59a];
 
@@ -86,7 +86,7 @@ export function createLife(data, buildingIndex, playerPos) {
     }))
     .filter((c) => c.node.neighbors.length >= 3 && c.major >= 2 && c.dist < 950)
     .sort((a, b) => a.dist - b.dist)
-    .slice(0, 14);
+    .slice(0, 18);
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x3c4248, metalness: 0.5, roughness: 0.5 });
   const headMat = new THREE.MeshStandardMaterial({ color: 0x1c1f22, roughness: 0.7 });
   for (const { node } of signalCandidates) {
@@ -180,7 +180,7 @@ export function createLife(data, buildingIndex, playerPos) {
     const mesh = simpleCar(CAR_COLORS[i % CAR_COLORS.length], type);
     group.add(mesh);
     const agent = { mesh, type, fromId: null, toId: null, road: null, t: 0, speed: 0, heading: 0, x: 0, z: 0 };
-    const edge = randomEdgeNear(playerPos, 35, 620, (r) => r.width >= 6);
+    const edge = randomEdgeNear(playerPos, 28, 430, (r) => r.width >= 6);
     if (edge) {
       agent.fromId = edge.from.id; agent.toId = edge.to.id; agent.road = edge.road;
       agent.t = Math.random() * 20;
@@ -202,7 +202,7 @@ export function createLife(data, buildingIndex, playerPos) {
     pedBody.setColorAt(i, colorObj.setHex(CLOTHES[i % CLOTHES.length]));
     const agent = { fromId: null, toId: null, road: null, t: 0, speed: 1.15 + Math.random() * 0.7,
       heading: 0, side: Math.random() > 0.5 ? 1 : -1, phase: Math.random() * Math.PI * 2, x: 0, z: 0 };
-    const edge = randomEdgeNear(playerPos, 12, 480, null);
+    const edge = randomEdgeNear(playerPos, 10, 330, null);
     if (edge) {
       agent.fromId = edge.from.id; agent.toId = edge.to.id; agent.road = edge.road;
       agent.t = Math.random() * 15;
@@ -232,11 +232,11 @@ export function createLife(data, buildingIndex, playerPos) {
     }
     // Traffic
     for (const agent of traffic) {
-      if (!agent.fromId) { respawn(agent, player, (r) => r.width >= 6, 60, 620); continue; }
+      if (!agent.fromId) { respawn(agent, player, (r) => r.width >= 6, 50, 430); continue; }
       const lane = -Math.min(agent.road.width / 4, 2.3); // left-hand traffic
       let pos = agentPosition(agent, lane);
       if (!pos) { respawn(agent, player, (r) => r.width >= 6); continue; }
-      if (Math.hypot(pos.x - player.x, pos.z - player.z) > 780) {
+      if (Math.hypot(pos.x - player.x, pos.z - player.z) > 620) {
         respawn(agent, player, (r) => r.width >= 6);
         pos = agentPosition(agent, lane);
         if (!pos) continue;
@@ -277,8 +277,8 @@ export function createLife(data, buildingIndex, playerPos) {
       const offset = agent.side * (agent.road.width / 2 + 1.7);
       let pos = agentPosition(agent, offset);
       if (!pos) { respawn(agent, player, null); return; }
-      if (Math.hypot(pos.x - player.x, pos.z - player.z) > 620) {
-        respawn(agent, player, null, 90, 460);
+      if (Math.hypot(pos.x - player.x, pos.z - player.z) > 480) {
+        respawn(agent, player, null, 70, 340);
         pos = agentPosition(agent, offset);
         if (!pos) return;
       }
