@@ -4,10 +4,10 @@
 // steering turns the car (the world does not rotate around a map sprite).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228k';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228k';
-import { createLife } from './life.js?v=20261228k';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228k';
+import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228l';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228l';
+import { createLife } from './life.js?v=20261228l';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228l';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -75,11 +75,11 @@ const noise = (ctx, w, h, n, colors, size = 2) => {
 };
 const asphaltTex = canvasTexture(256, 256, (ctx, w, h) => {
   ctx.fillStyle = '#33373b'; ctx.fillRect(0, 0, w, h);
-  noise(ctx, w, h, 2600, ['#3a3f44', '#2c3034', '#41464c', '#2a2e32']);
+  noise(ctx, w, h, 700, ['#363b40', '#31363b', '#3a3f44']);
 });
 const roadTex = canvasTexture(256, 256, (ctx, w, h) => {
   ctx.fillStyle = '#34383d'; ctx.fillRect(0, 0, w, h);
-  noise(ctx, w, h, 2600, ['#3b4046', '#2d3136', '#42474e']);
+  noise(ctx, w, h, 700, ['#373c42', '#32373d']);
   ctx.fillStyle = 'rgba(240,240,235,0.85)';
   ctx.fillRect(7, 0, 5, h); ctx.fillRect(w - 12, 0, 5, h); // edge lines
   ctx.fillStyle = 'rgba(245,220,120,0.95)';
@@ -87,18 +87,18 @@ const roadTex = canvasTexture(256, 256, (ctx, w, h) => {
 });
 const sidewalkTex = canvasTexture(128, 128, (ctx, w, h) => {
   ctx.fillStyle = '#a49c8d'; ctx.fillRect(0, 0, w, h);
-  noise(ctx, w, h, 900, ['#aca393', '#9b9484', '#b3ab9b']);
+  noise(ctx, w, h, 260, ['#a8a28f', '#a29c8a']);
   ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 2;
   ctx.strokeRect(0, 0, w, h);
 });
 const groundTex = canvasTexture(256, 256, (ctx, w, h) => {
   ctx.fillStyle = '#96917f'; ctx.fillRect(0, 0, w, h);
-  noise(ctx, w, h, 3200, ['#9e9987', '#8d8875', '#a5a08d', '#918c78'], 3);
+  noise(ctx, w, h, 800, ['#99947f', '#918c78', '#9e9987'], 3);
 });
 groundTex.repeat.set(220, 220);
 const facadeTex = canvasTexture(256, 256, (ctx, w, h) => {
   ctx.fillStyle = '#f7f3ea'; ctx.fillRect(0, 0, w, h);
-  noise(ctx, w, h, 1400, ['#efe8da', '#e6ddcb', '#f2ecdf', '#ddd2bc'], 4);
+  noise(ctx, w, h, 320, ['#f2ecdf', '#ece4d2'], 4);
   // Weather stains running down the plaster.
   for (let i = 0; i < 26; i++) {
     ctx.fillStyle = `rgba(120,105,80,${0.04 + Math.random() * 0.08})`;
@@ -155,7 +155,7 @@ const brickTex = canvasTexture(256, 256, (ctx, w, h) => {
 });
 const shopfrontTex = canvasTexture(256, 256, (ctx, w, h) => {
   ctx.fillStyle = '#f3ede0'; ctx.fillRect(0, 0, w, h);
-  noise(ctx, w, h, 900, ['#eae2d0', '#e0d6c0'], 4);
+  noise(ctx, w, h, 220, ['#eee6d4', '#e6dcc6'], 4);
   for (let floor = 0; floor < 3; floor++) for (let col = 0; col < 4; col++) {
     const x = 17 + col * 61, y = 10 + floor * 58;
     ctx.fillStyle = '#7a6a52'; ctx.fillRect(x - 3, y - 3, 40, 44);
@@ -174,7 +174,7 @@ const shopfrontTex = canvasTexture(256, 256, (ctx, w, h) => {
 });
 const balconyTex = canvasTexture(256, 256, (ctx, w, h) => {
   ctx.fillStyle = '#e9e4d8'; ctx.fillRect(0, 0, w, h);
-  noise(ctx, w, h, 1100, ['#ded6c6', '#d2c8b2'], 4);
+  noise(ctx, w, h, 260, ['#e2dac8', '#d8cfba'], 4);
   for (let floor = 0; floor < 4; floor++) {
     ctx.fillStyle = 'rgba(80,70,55,0.35)';
     ctx.fillRect(0, floor * 64 + 58, w, 6);
@@ -787,7 +787,10 @@ function addTreesAndLights(data) {
       const c = new THREE.Color(hex);
       const n = geo.attributes.position.count;
       const arr = new Float32Array(n * 3);
-      for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+      for (let i = 0; i < n; i++) {
+        const j = 0.92 + ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1 * 0.16;
+        arr[i * 3] = c.r * j; arr[i * 3 + 1] = c.g * j; arr[i * 3 + 2] = c.b * j;
+      }
       geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
       return geo;
     };
@@ -954,7 +957,7 @@ function addGhantaGhar() {
   const g = new THREE.Group();
   const sandstoneTex = canvasTexture(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#9c4a34'; ctx.fillRect(0, 0, w, h);
-    noise(ctx, w, h, 1600, ['#a8553c', '#8f4230', '#b05f42', '#93452f'], 5);
+    noise(ctx, w, h, 500, ['#a04e36', '#96462f'], 5);
     ctx.strokeStyle = 'rgba(70,32,22,0.55)'; ctx.lineWidth = 2;
     for (let y = 0; y <= h; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
     for (let row = 0; row < 8; row++) {
