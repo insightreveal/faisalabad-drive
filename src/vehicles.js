@@ -296,11 +296,11 @@ export function buildVehicleMesh(model, colorHex) {
       new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.5 }), 0, ride + 0.16, -L / 2 - 0.24);
     // Volumetric headlight beams (additive cones).
     const beamMat = new THREE.MeshBasicMaterial({
-      color: 0xfff2c8, transparent: true, opacity: 0.07,
+      color: 0xfff2c8, transparent: true, opacity: 0.035,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     for (const side of [-1, 1]) {
-      const beam = new THREE.Mesh(new THREE.ConeGeometry(0.85, 7, 16, 1, true), beamMat);
-      beam.position.set(side * W * 0.34, belt - 0.18, -L / 2 - 3.6);
+      const beam = new THREE.Mesh(new THREE.ConeGeometry(0.6, 5.5, 16, 1, true), beamMat);
+      beam.position.set(side * W * 0.34, belt - 0.18, -L / 2 - 2.85);
       beam.rotation.x = -Math.PI / 2 - 0.045;
       g.add(beam);
     }

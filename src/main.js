@@ -10,10 +10,10 @@ import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
-import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228p';
-import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228p';
-import { createLife } from './life.js?v=20261228p';
-import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228p';
+import { createVehicleState, stepVehicle, stepVertical, BuildingIndex, resolveMove, resolveCircleObstacle } from './physics.js?v=20261228q';
+import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode, buildRoadGraph } from './city-data.js?v=20261228q';
+import { createLife } from './life.js?v=20261228q';
+import { VEHICLE_MODELS, buildVehicleMesh, pickTrafficModel, nameLabel } from './vehicles.js?v=20261228q';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -123,8 +123,16 @@ let dustPoints = null;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const dc = document.createElement('canvas');
+  dc.width = dc.height = 64;
+  const dctx = dc.getContext('2d');
+  const dg = dctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  dg.addColorStop(0, 'rgba(255,242,216,1)');
+  dg.addColorStop(1, 'rgba(255,242,216,0)');
+  dctx.fillStyle = dg; dctx.fillRect(0, 0, 64, 64);
   dustPoints = new THREE.Points(geo, new THREE.PointsMaterial({
-    color: 0xfff2d8, size: 0.14, transparent: true, opacity: 0.4,
+    color: 0xfff2d8, size: 0.22, map: new THREE.CanvasTexture(dc),
+    transparent: true, opacity: 0.35,
     depthWrite: false, blending: THREE.AdditiveBlending }));
   scene.add(dustPoints);
 }
@@ -741,12 +749,10 @@ function buildCity(data) {
     }
   }
 
-  addBridges(data);
-  addTreesAndLights(data);
-  addBuildingDetails(data);
-  addStreetLife(data);
-  addPlaceLabels(data);
-  addGhantaGhar();
+  for (const step of [addBridges, addTreesAndLights, addBuildingDetails,
+    addStreetLife, addPlaceLabels, addGhantaGhar]) {
+    try { step(data); } catch (e) { console.warn('city step failed', e); }
+  }
   if (life) {
     scene.remove(life.group);
     life.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
@@ -917,7 +923,7 @@ function addTreesAndLights(data) {
         blob.translate(x, y, z);
         parts.push(colored(blob, GREENS[(i + seed) % GREENS.length]));
       });
-      return mergeGeometries(parts);
+      return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
     };
     const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, roughnessMap: groundRough, flatShading: true });
     const variants = [makeTree(0), makeTree(2), makeTree(4)];
