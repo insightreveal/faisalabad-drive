@@ -99,7 +99,7 @@ export function parseOSM(xmlText, origin = ORIGIN) {
     while ((nm = ndRe.exec(block)) !== null) refs.push(nm[1]);
     const coords = refs.map((r) => nodes.get(r)).filter(Boolean);
     if (coords.length < 2) continue;
-    const points = coords.map((c) => ({ lat: c.lat, lng: c.lng, ...project(c.lat, c.lng, origin) }));
+    const points = coords.map((c, i) => ({ id: refs[i], lat: c.lat, lng: c.lng, ...project(c.lat, c.lng, origin) }));
 
     if (tags.highway) {
       roads.push({
@@ -108,6 +108,7 @@ export function parseOSM(xmlText, origin = ORIGIN) {
         name: tags.name || '',
         width: roadWidth(tags.highway),
         drivable: isDrivableRoad(tags.highway),
+        tags,
         points,
       });
     } else if (tags.building && coords.length >= 3) {
@@ -164,4 +165,26 @@ export function nearestRoad(roads, x, z) {
     }
   }
   return best;
+}
+
+// Road graph for traffic / pedestrians / signals.
+// Map nodeId -> { id, x, z, lat, lng, neighbors: [{ to, road }] }
+export function buildRoadGraph(roads) {
+  const graph = new Map();
+  const ensure = (pt) => {
+    if (!graph.has(pt.id)) {
+      graph.set(pt.id, { id: pt.id, x: pt.x, z: pt.z, lat: pt.lat, lng: pt.lng, neighbors: [] });
+    }
+    return graph.get(pt.id);
+  };
+  for (const road of roads) {
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const a = ensure(road.points[i]);
+      const b = ensure(road.points[i + 1]);
+      if (a.id === b.id) continue;
+      a.neighbors.push({ to: b.id, road });
+      if (!road.tags || road.tags.oneway !== 'yes') b.neighbors.push({ to: a.id, road });
+    }
+  }
+  return graph;
 }

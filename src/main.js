@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createVehicleState, stepVehicle, BuildingIndex, resolveMove } from './physics.js';
 import { ORIGIN, project, unproject, parseOSM, bboxAround, osmApiUrl, nearestRoad, hashCode } from './city-data.js';
+import { createLife } from './life.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -119,6 +120,80 @@ const facadeTex = canvasTexture(256, 256, (ctx, w, h) => {
   ground.position.y = -0.08;
   ground.receiveShadow = true;
   scene.add(ground);
+}
+
+
+// ---------- Satellite ground (Esri World Imagery) ----------
+// Real satellite photo of Faisalabad under the 3D roads/buildings, so every
+// street and block sits where it really is. Tiles are stitched on a canvas.
+let satelliteMesh = null;
+let life = null;
+function tileXY(lat, lng, z) {
+  const n = 2 ** z;
+  const x = Math.floor(((lng + 180) / 360) * n);
+  const y = Math.floor((1 - Math.log(Math.tan((lat * Math.PI) / 180) +
+    1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2 * n);
+  return { x, y };
+}
+function tileBounds(x, y, z) {
+  const n = 2 ** z;
+  const lngW = (x / n) * 360 - 180;
+  const lngE = ((x + 1) / n) * 360 - 180;
+  const latN = (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+  const latS = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n))) * 180) / Math.PI;
+  return { lngW, lngE, latN, latS };
+}
+async function loadSatellite(centerLat, centerLng) {
+  const z = 17, span = 3; // 7x7 tiles, ~1.8 km, ~1 m per pixel
+  const center = tileXY(centerLat, centerLng, z);
+  const size = (span * 2 + 1) * 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#8d8875';
+  ctx.fillRect(0, 0, size, size);
+  const jobs = [];
+  for (let dy = -span; dy <= span; dy++) {
+    for (let dx = -span; dx <= span; dx++) {
+      const tx = center.x + dx, ty = center.y + dy;
+      const url = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}`;
+      jobs.push(new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => { ctx.drawImage(img, (dx + span) * 256, (dy + span) * 256); resolve(true); };
+        img.onerror = () => resolve(false);
+        img.src = url;
+      }));
+    }
+  }
+  const results = await Promise.race([
+    Promise.all(jobs),
+    new Promise((r) => setTimeout(() => r(null), 14000)),
+  ]);
+  if (!results || results.filter(Boolean).length < 12) return false;
+  const nw = tileBounds(center.x - span, center.y - span, z);
+  const se = tileBounds(center.x + span, center.y + span, z);
+  const nwPos = project(nw.latN, nw.lngW);
+  const sePos = project(se.latS, se.lngE);
+  const width = sePos.x - nwPos.x;
+  const depth = sePos.z - nwPos.z;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  if (satelliteMesh) {
+    scene.remove(satelliteMesh);
+    satelliteMesh.geometry.dispose();
+    satelliteMesh.material.map.dispose();
+    satelliteMesh.material.dispose();
+  }
+  satelliteMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, depth),
+    new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }));
+  satelliteMesh.rotation.x = -Math.PI / 2;
+  satelliteMesh.position.set((nwPos.x + sePos.x) / 2, -0.02, (nwPos.z + sePos.z) / 2);
+  satelliteMesh.receiveShadow = true;
+  scene.add(satelliteMesh);
+  return true;
 }
 
 // ---------- City geometry ----------
@@ -263,6 +338,12 @@ function buildCity(data) {
 
   addTreesAndLights(data);
   addGhantaGhar();
+  if (life) {
+    scene.remove(life.group);
+    life.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+  }
+  life = createLife(data, buildingIndex, project(carLat, carLng));
+  scene.add(life.group);
 }
 
 // Trees + streetlights along roads, kept off the carriageway and out of
@@ -484,11 +565,13 @@ async function loadCity(centerLat, centerLng, firstLoad = false) {
     await new Promise((r) => setTimeout(r, 30)); // let the bar paint
     const data = parseOSM(xml);
     if (data.roads.length < 10) throw new Error('Map data looks empty');
+    setLoad(82, 'Loading satellite imagery of Faisalabad…');
+    await loadSatellite(centerLat, centerLng).catch(() => false);
     buildCity(data);
     cityCenter = { lat: centerLat, lng: centerLng };
     cityReady = true;
     setLoad(100, `City ready · ${data.roads.length} roads · ${data.buildings.length} buildings`);
-    $('#citystatus').textContent = `${data.roads.length} roads · ${data.buildings.length} buildings · real OSM data`;
+    $('#citystatus').textContent = `${data.roads.length} roads · ${data.buildings.length} buildings · ${life ? life.counts.traffic : 0} traffic · ${life ? life.counts.pedestrians : 0} people · ${life ? life.counts.signals : 0} signals`;
     if (firstLoad) {
       spawnOnRoad();
       const btn = $('#startbtn');
@@ -664,6 +747,21 @@ function animate(now) {
       }
     }
 
+    // Living city: traffic, pedestrians, signals.
+    if (life) {
+      life.update(dt, carPos, now / 1000);
+      for (const agent of life.traffic) {
+        const d = Math.hypot(agent.x - carPos.x, agent.z - carPos.z);
+        if (d < 3.1 && Math.abs(vehicle.speed) > 2 && now - lastImpactToast > 1600) {
+          lastImpactToast = now;
+          vehicle.speed *= 0.35;
+          shakeTime = 0.35;
+          toast('Traffic collision!');
+          break;
+        }
+      }
+    }
+
     // Stream the next city chunk before reaching the edge.
     const centerPos = project(cityCenter.lat, cityCenter.lng);
     if (!cityLoading && Math.hypot(carPos.x - centerPos.x, carPos.z - centerPos.z) > 650) {
@@ -731,6 +829,10 @@ window.__faisalabadDrive = {
       cityReady, started, paused,
       roads: cityData.roads.length,
       buildings: cityData.buildings.length,
+      traffic: life ? life.counts.traffic : 0,
+      pedestrians: life ? life.counts.pedestrians : 0,
+      signals: life ? life.counts.signals : 0,
+      satellite: !!satelliteMesh,
       speedKmh: Math.round(Math.abs(vehicle.speed) * 3.6),
       headingDeg: Math.round(((vehicle.heading * 180) / Math.PI + 360) % 360),
       lat: carLat, lng: carLng,
