@@ -20,7 +20,8 @@ Best on desktop Chrome or Edge. Internet is required for live map data.
 | `W` / `↑` | Accelerate |
 | `S` / `↓` | Brake / reverse |
 | `A` `D` / `←` `→` | Steer |
-| `Space` | Handbrake |
+| `Space` | Handbrake / drift |
+| `R` | Reset to Ghanta Ghar |
 | `Esc` | Pause / resume |
 | Mouse drag / scroll | Rotate map / zoom |
 | Touch buttons | Drive on mobile |
@@ -30,6 +31,8 @@ Best on desktop Chrome or Edge. Internet is required for live map data.
 | Path | What it is |
 | --- | --- |
 | `index.html` + `src/main.js` + `src/style.css` | Current playable build — MapLibre GL over OpenFreeMap/OpenStreetMap tiles, 3D building layer, chase-camera driving from Ghanta Ghar |
+| `src/physics.js` | Vehicle physics (engine taper, drag, brake/reverse, handbrake drift, speed-sensitive steering) and building collision against real OSM footprints — pure functions, unit-tested |
+| `tests/physics.test.mjs` | Physics + collision tests — run with `node tests/physics.test.mjs` |
 | `prototypes/three-openworld/` + `src/three-openworld/` | Experimental Three.js renderer — loads real OSM roads and building footprints via the Overpass API and extrudes them in 3D |
 | `docs/ROADMAP.md` | Staged development roadmap and definition of done |
 | `docs/BOUNDARY_VERIFICATION.md` | Checklist for verifying the official Municipal Corporation boundary before claiming full city coverage |
@@ -60,9 +63,10 @@ Pushing to `main` updates the live URL above.
 - Map data is © OpenStreetMap contributors, available under the Open Database
   License (ODbL): https://www.openstreetmap.org/copyright — attribution is
   shown in-game and must remain visible.
-- This is an early playable prototype, not a finished simulator: road-locked
-  physics, collision, traffic AI, pedestrians, missions and interiors are
-  future work (see `docs/ROADMAP.md`).
+- This is an early playable prototype, not a finished simulator: traffic AI,
+  pedestrians, missions and interiors are future work (see
+  `docs/ROADMAP.md`). Building collision is active against real mapped OSM
+  footprints streamed around the car; unmapped buildings cannot collide.
 - The Municipal Corporation boundary is **not yet verified**. Do not treat any
   OSM feature named "Faisalabad" as the legal MC boundary until the checks in
   `docs/BOUNDARY_VERIFICATION.md` are complete.

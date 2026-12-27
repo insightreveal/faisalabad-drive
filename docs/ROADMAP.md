@@ -4,8 +4,10 @@
 
 The root `index.html` is the current playable build: a browser prototype using a
 real OpenStreetMap-based map style (MapLibre GL + OpenFreeMap tiles), starting at
-Ghanta Ghar, with keyboard and mobile touch controls and a 3D building layer
-where mapped data is available.
+Ghanta Ghar, with keyboard and mobile touch controls, a 3D building layer where mapped
+data is available, vehicle physics (engine taper, drag, brake/reverse,
+handbrake drift, speed-sensitive steering) and collision against real OSM
+building footprints streamed around the car.
 
 A second, experimental Three.js prototype lives in
 `prototypes/three-openworld/`. It loads real OpenStreetMap road geometry and

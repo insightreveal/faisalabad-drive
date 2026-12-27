@@ -1,0 +1,71 @@
+// Run with: node tests/physics.test.mjs
+import assert from 'node:assert';
+import {
+  VEHICLE,
+  createVehicleState,
+  stepVehicle,
+  pointInPolygon,
+  BuildingIndex,
+  resolveMove,
+} from '../src/physics.js';
+
+const dt = 1 / 60;
+const run = (state, input, seconds) => {
+  for (let t = 0; t < seconds; t += dt) stepVehicle(state, input, dt);
+  return state;
+};
+
+// Acceleration: reaches a strong speed but never exceeds top speed.
+let s = run(createVehicleState(), { throttle: true }, 20);
+assert.ok(s.speed > 25 && s.speed <= VEHICLE.maxSpeed, `top speed ${s.speed}`);
+
+// Coasting: drag + rolling resistance bring the car to a full stop.
+s = run(s, {}, 60);
+assert.strictEqual(s.speed, 0, 'coasts to stop');
+
+// Brake stops the car, then holding brake reverses (capped).
+s = run(createVehicleState(), { throttle: true }, 3);
+const fast = s.speed;
+s = run(s, { brake: true }, 0.5);
+assert.ok(s.speed < fast - 5, 'braking is strong');
+s = run(s, { brake: true }, 10);
+assert.ok(s.speed < -4 && s.speed >= -VEHICLE.maxReverse, `reverse ${s.speed}`);
+
+// Steering is speed-sensitive: same input yaws less at high speed.
+const yawAt = (speed) => {
+  const st = createVehicleState();
+  st.speed = speed;
+  st.steer = 1;
+  const before = st.heading;
+  stepVehicle(st, { left: true, throttle: true }, dt);
+  return Math.abs(st.heading - before) / dt;
+};
+assert.ok(yawAt(5) > yawAt(30), 'low-speed steering turns sharper');
+
+// Handbrake slows the car and builds drift while steering.
+s = createVehicleState();
+s.speed = 20;
+s = run(s, { handbrake: true, left: true }, 1);
+assert.ok(s.speed < 12, `handbrake slows: ${s.speed}`);
+assert.ok(Math.abs(s.drift) > 0.05, `drift builds: ${s.drift}`);
+
+// Point in polygon.
+const square = [[73.078, 31.417], [73.080, 31.417], [73.080, 31.419], [73.078, 31.419]];
+assert.ok(pointInPolygon([73.079, 31.418], square));
+assert.ok(!pointInPolygon([73.085, 31.418], square));
+
+// Building collision: inside collides, outside does not, move slides/stops.
+const index = new BuildingIndex();
+index.addBuilding(square);
+assert.strictEqual(index.size, 1);
+assert.ok(index.collides(73.079, 31.418, 0), 'inside building collides');
+assert.ok(!index.collides(73.085, 31.418, 0), 'outside is free');
+
+const blocked = resolveMove(index, { lng: 73.0795, lat: 31.4165 }, { lng: 73.0795, lat: 31.418 }, 0);
+assert.ok(blocked.collided, 'driving into building is blocked');
+assert.ok(blocked.lat < 31.418, 'car does not enter the building');
+
+const free = resolveMove(index, { lng: 73.085, lat: 31.418 }, { lng: 73.0851, lat: 31.4181 }, 0);
+assert.ok(!free.collided && free.lng === 73.0851, 'free move passes through');
+
+console.log('All physics + collision tests passed');
