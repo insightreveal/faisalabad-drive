@@ -154,20 +154,35 @@ export function createLife(data, buildingIndex, playerPos) {
     traffic.push(agent);
   }
 
-  // --- Pedestrians (instanced bodies + heads) ---
-  const pedBody = new THREE.InstancedMesh(
-    new THREE.CapsuleGeometry(0.23, 0.78, 3, 10),
-    new THREE.MeshStandardMaterial({ roughness: 0.95 }), PEDESTRIAN_COUNT);
-  const pedHead = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.21, 12, 10),
-    new THREE.MeshStandardMaterial({ color: 0xc89878, roughness: 0.8 }), PEDESTRIAN_COUNT);
-  pedBody.castShadow = true;
+  // --- Pedestrians: articulated people (head, torso, swinging arms/legs) ---
+  const pedMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xc89878, roughness: 0.8 });
+  const makeInst = (geo, mat) => {
+    const m = new THREE.InstancedMesh(geo, mat, PEDESTRIAN_COUNT);
+    m.castShadow = true;
+    group.add(m);
+    return m;
+  };
+  const pedTorso = makeInst(new THREE.CapsuleGeometry(0.24, 0.55, 3, 10), pedMat);
+  const pedHead = makeInst(new THREE.SphereGeometry(0.2, 14, 12), skinMat);
+  const pedCap = makeInst(new THREE.CylinderGeometry(0.21, 0.22, 0.12, 12), pedMat);
+  const pedArmL = makeInst(new THREE.CapsuleGeometry(0.075, 0.48, 3, 8), pedMat);
+  const pedArmR = makeInst(new THREE.CapsuleGeometry(0.075, 0.48, 3, 8), pedMat);
+  const pedLegL = makeInst(new THREE.CapsuleGeometry(0.095, 0.55, 3, 8), pedMat);
+  const pedLegR = makeInst(new THREE.CapsuleGeometry(0.095, 0.55, 3, 8), pedMat);
   const pedestrians = [];
   const colorObj = new THREE.Color();
   for (let i = 0; i < PEDESTRIAN_COUNT; i++) {
-    pedBody.setColorAt(i, colorObj.setHex(CLOTHES[i % CLOTHES.length]));
+    const cloth = CLOTHES[i % CLOTHES.length];
+    pedTorso.setColorAt(i, colorObj.setHex(cloth));
+    pedArmL.setColorAt(i, colorObj.setHex(cloth));
+    pedArmR.setColorAt(i, colorObj.setHex(cloth));
+    pedLegL.setColorAt(i, colorObj.setHex(i % 3 ? 0xf0ead8 : cloth)); // shalwar
+    pedLegR.setColorAt(i, colorObj.setHex(i % 3 ? 0xf0ead8 : cloth));
+    pedCap.setColorAt(i, colorObj.setHex(i % 4 ? cloth : 0xffffff));
     const agent = { fromId: null, toId: null, road: null, t: 0, speed: 1.15 + Math.random() * 0.7,
-      heading: 0, side: Math.random() > 0.5 ? 1 : -1, phase: Math.random() * Math.PI * 2, x: 0, z: 0 };
+      heading: 0, side: Math.random() > 0.5 ? 1 : -1, phase: Math.random() * Math.PI * 2,
+      x: 0, z: 0, scale: 0.92 + Math.random() * 0.16, cap: i % 3 !== 0 };
     const edge = randomEdgeNear(playerPos, 10, 330, null);
     if (edge) {
       agent.fromId = edge.from.id; agent.toId = edge.to.id; agent.road = edge.road;
@@ -175,9 +190,23 @@ export function createLife(data, buildingIndex, playerPos) {
     }
     pedestrians.push(agent);
   }
-  if (pedBody.instanceColor) pedBody.instanceColor.needsUpdate = true;
-  group.add(pedBody, pedHead);
+  for (const m of [pedTorso, pedArmL, pedArmR, pedLegL, pedLegR, pedCap]) {
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  }
   const dummy = new THREE.Object3D();
+  // Local (lx right, lz back) -> world for a heading.
+  const toWorld = (px, pz, heading, lx, lz) => ({
+    x: px + lx * Math.cos(heading) - lz * Math.sin(heading),
+    z: pz + lx * Math.sin(heading) + lz * Math.cos(heading),
+  });
+  function setPart(mesh, i, px, pz, heading, lx, y, lz, swing, scale) {
+    const w = toWorld(px, pz, heading, lx * scale, lz * scale);
+    dummy.position.set(w.x, y * scale, w.z);
+    dummy.rotation.set(swing, -heading, 0, 'YXZ');
+    dummy.scale.setScalar(scale);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  }
 
   function respawn(agent, center, filter, minDist = 240, maxDist = 580) {
     const edge = randomEdgeNear(center, minDist, maxDist, filter);
@@ -255,18 +284,22 @@ export function createLife(data, buildingIndex, playerPos) {
       if (agent.t >= pos.len && !chooseNext(agent)) respawn(agent, player, null, 40, 460);
       const p2 = agentPosition(agent, offset) || pos;
       agent.x = p2.x; agent.z = p2.z;
-      const bob = Math.abs(Math.sin(timeSec * 7 + agent.phase)) * 0.07;
-      dummy.rotation.set(0, -p2.heading, Math.sin(timeSec * 7 + agent.phase) * 0.05);
-      dummy.scale.setScalar(1);
-      dummy.position.set(p2.x, 0.92 + bob, p2.z);
-      dummy.updateMatrix();
-      pedBody.setMatrixAt(i, dummy.matrix);
-      dummy.position.y = 1.68 + bob;
-      dummy.updateMatrix();
-      pedHead.setMatrixAt(i, dummy.matrix);
+      const s = agent.scale;
+      const walk = timeSec * 7.5 * agent.speed + agent.phase;
+      const bob = Math.abs(Math.sin(walk)) * 0.05;
+      const swing = Math.sin(walk) * 0.55;
+      setPart(pedTorso, i, p2.x, p2.z, p2.heading, 0, 1.08 + bob, 0, Math.sin(walk) * 0.04, s);
+      setPart(pedHead, i, p2.x, p2.z, p2.heading, 0, 1.66 + bob, 0, 0, s);
+      setPart(pedCap, i, p2.x, p2.z, p2.heading, 0, agent.cap ? 1.84 + bob : -2, 0, 0, s);
+      // Arms swing opposite to the same-side leg.
+      setPart(pedArmL, i, p2.x, p2.z, p2.heading, -0.32, 1.14 + bob, Math.sin(-swing) * 0.3, -swing, s);
+      setPart(pedArmR, i, p2.x, p2.z, p2.heading, 0.32, 1.14 + bob, Math.sin(swing) * 0.3, swing, s);
+      setPart(pedLegL, i, p2.x, p2.z, p2.heading, -0.13, 0.48 + bob * 0.4, Math.sin(swing) * 0.34, swing, s);
+      setPart(pedLegR, i, p2.x, p2.z, p2.heading, 0.13, 0.48 + bob * 0.4, Math.sin(-swing) * 0.34, -swing, s);
     });
-    pedBody.instanceMatrix.needsUpdate = true;
-    pedHead.instanceMatrix.needsUpdate = true;
+    for (const m of [pedTorso, pedHead, pedCap, pedArmL, pedArmR, pedLegL, pedLegR]) {
+      m.instanceMatrix.needsUpdate = true;
+    }
   }
 
   return {

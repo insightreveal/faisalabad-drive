@@ -81,4 +81,15 @@ assert.ok(pushed.hit && Math.hypot(pushed.x, pushed.z) >= 3.19, 'pushed out of o
 const clear = resolveCircleObstacle(10, 0, 1.2, { x: 0, z: 0, radius: 2 });
 assert.ok(!clear.hit, 'far obstacle does not collide');
 
+
+
+// Steering direction: right key must turn right (heading N -> E, increases),
+// left key must turn left (heading decreases). Regression test.
+const rightTurn = createVehicleState(); rightTurn.speed = 12;
+for (let i = 0; i < 60; i++) stepVehicle(rightTurn, { throttle: true, right: true }, dt);
+assert.ok(rightTurn.heading > 0.15, `right key heading ${rightTurn.heading}`);
+const leftTurn = createVehicleState(); leftTurn.speed = 12;
+for (let i = 0; i < 60; i++) stepVehicle(leftTurn, { throttle: true, left: true }, dt);
+assert.ok(leftTurn.heading < -0.15, `left key heading ${leftTurn.heading}`);
+
 console.log('All physics + collision tests passed');

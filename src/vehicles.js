@@ -132,73 +132,130 @@ export function buildVehicleMesh(model, colorHex) {
     addWheel(-W / 2 + 0.12, L * 0.36, 0.48, false);
     addWheel(W / 2 - 0.12, L * 0.36, 0.48, false);
   } else {
-    const ride = model.lowered ? 0.3 : model.style === 'suv' || model.style === 'pickup' ? 0.52 : 0.42;
-    const bodyH = H * 0.42;
-    add(new THREE.BoxGeometry(W, bodyH, L), paint, 0, ride + bodyH / 2, 0);
-    // Cabin position/shape by style.
-    const cabinLen = model.style === 'hatch' ? L * 0.52 : model.style === 'pickup' ? L * 0.34 : L * 0.46;
-    const cabinZ = model.style === 'pickup' ? -L * 0.16 : model.style === 'hatch' ? L * 0.06 : L * 0.02;
-    const cabinH = H - ride - bodyH + 0.18;
-    add(new THREE.BoxGeometry(W * 0.88, cabinH, cabinLen), glass, 0, ride + bodyH + cabinH / 2 - 0.1, cabinZ);
-    add(new THREE.BoxGeometry(W * 0.92, 0.09, cabinLen * 1.02), paint, 0, H - 0.02, cabinZ);
+    // Real car silhouette: side profile extruded across the width, with a
+    // separate glass cabin profile — bonnet, windshield slope, roof and
+    // trunk/hatch slopes instead of stacked boxes.
+    const ride = model.lowered ? 0.26 : model.style === 'suv' || model.style === 'pickup' ? 0.46 : 0.34;
+    const belt = ride + H * 0.42; // beltline height
+    const profileMesh = (pts, width, mat) => {
+      const shape = new THREE.Shape();
+      shape.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], pts[i][1]);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: width, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.035, bevelSegments: 2,
+      });
+      geo.rotateY(Math.PI / 2); // shape +x (front) -> world -z, depth -> width
+      geo.translate(-width / 2, 0, 0);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = true;
+      g.add(mesh);
+      return mesh;
+    };
+    // Lower body profile, u: -L/2 rear .. +L/2 front.
+    const noseY = model.style === 'suv' || model.style === 'pickup' ? belt - 0.04 : belt - H * 0.1;
+    profileMesh([
+      [-L / 2, ride + 0.12], [-L / 2 - 0.02, belt - 0.1], [-L / 2 + L * 0.06, belt],
+      [L * 0.18, belt], [L * 0.34, noseY + 0.05], [L / 2 - 0.12, noseY - 0.08],
+      [L / 2, ride + 0.22], [L / 2 - 0.08, ride], [-L / 2 + 0.08, ride],
+    ], W * 0.94, paint);
+    // Glass cabin profile by style.
+    let cabin;
+    if (model.style === 'hatch') {
+      const rearU = model.tall ? -L * 0.44 : -L * 0.4;
+      cabin = [[rearU, belt - 0.04], [rearU + L * 0.04, H - 0.05], [-L * 0.02, H],
+        [L * 0.16, belt + H * 0.12], [L * 0.24, belt - 0.04]];
+    } else if (model.style === 'pickup') {
+      cabin = [[-L * 0.02, belt - 0.04], [0, H - 0.04], [L * 0.2, H - 0.02],
+        [L * 0.34, belt + H * 0.1], [L * 0.38, belt - 0.04]];
+    } else if (model.style === 'suv') {
+      cabin = [[-L * 0.46, belt - 0.04], [-L * 0.44, H - 0.04], [L * 0.14, H],
+        [L * 0.3, belt + H * 0.1], [L * 0.36, belt - 0.04]];
+    } else { // sedan
+      cabin = [[-L * 0.34, belt - 0.02], [-L * 0.16, H - 0.03], [L * 0.08, H],
+        [L * 0.26, belt + H * 0.08], [L * 0.32, belt - 0.04]];
+    }
+    profileMesh(cabin, W * 0.8, glass);
+    // Painted roof panel over the glass.
+    const roofRear = cabin[1][0], roofFront = cabin[2][0];
+    profileMesh([
+      [roofRear - 0.03, H - 0.07], [roofRear, H + 0.015], [roofFront, H + 0.015], [roofFront + 0.05, H - 0.07],
+    ], W * 0.84, paint);
+    // B-pillars + door shut lines + handles.
+    for (const side of [-1, 1]) {
+      const sx = side * (W * 0.475);
+      add(new THREE.BoxGeometry(0.03, H * 0.34, 0.07), black, sx, (belt + H) / 2, -L * 0.02);
+      add(new THREE.BoxGeometry(0.025, belt - ride - 0.1, 0.035), black, sx, (ride + belt) / 2, -L * 0.04);
+      add(new THREE.BoxGeometry(0.025, belt - ride - 0.1, 0.035), black, sx, (ride + belt) / 2, L * 0.2);
+      add(new THREE.BoxGeometry(0.04, 0.045, 0.3), chrome, sx, belt - 0.14, L * 0.12);
+      add(new THREE.BoxGeometry(0.04, 0.045, 0.3), chrome, sx, belt - 0.14, -L * 0.14);
+      add(new THREE.BoxGeometry(0.05, 0.16, L * 0.62), black, sx, ride + 0.02, 0); // side skirt
+    }
     if (model.style === 'pickup') {
-      // Open cargo bed walls.
-      add(new THREE.BoxGeometry(W * 0.96, 0.42, 0.1), paint, 0, ride + bodyH + 0.12, L / 2 - 0.06);
-      add(new THREE.BoxGeometry(0.1, 0.42, L * 0.4), paint, -W / 2 + 0.05, ride + bodyH + 0.12, L * 0.28);
-      add(new THREE.BoxGeometry(0.1, 0.42, L * 0.4), paint, W / 2 - 0.05, ride + bodyH + 0.12, L * 0.28);
-      add(new THREE.BoxGeometry(W * 0.86, 0.06, L * 0.38), black, 0, ride + bodyH - 0.02, L * 0.28);
+      add(new THREE.BoxGeometry(W * 0.96, 0.44, 0.1), paint, 0, belt + 0.14, L / 2 - 0.06);
+      add(new THREE.BoxGeometry(0.1, 0.44, L * 0.42), paint, -W / 2 + 0.05, belt + 0.14, L * 0.27);
+      add(new THREE.BoxGeometry(0.1, 0.44, L * 0.42), paint, W / 2 - 0.05, belt + 0.14, L * 0.27);
+      add(new THREE.BoxGeometry(W * 0.84, 0.06, L * 0.4), black, 0, belt - 0.04, L * 0.27);
     }
     if (model.style === 'suv') {
-      // Roof rails.
-      add(new THREE.BoxGeometry(0.07, 0.07, cabinLen * 0.9), chrome, -W * 0.36, H + 0.06, cabinZ);
-      add(new THREE.BoxGeometry(0.07, 0.07, cabinLen * 0.9), chrome, W * 0.36, H + 0.06, cabinZ);
+      add(new THREE.BoxGeometry(0.07, 0.07, L * 0.52), chrome, -W * 0.36, H + 0.07, -L * 0.14);
+      add(new THREE.BoxGeometry(0.07, 0.07, L * 0.52), chrome, W * 0.36, H + 0.07, -L * 0.14);
     }
     // Bumpers, grille, lights.
-    add(new THREE.BoxGeometry(W * 1.01, 0.3, 0.3), black, 0, ride + 0.08, -L / 2 - 0.04);
-    add(new THREE.BoxGeometry(W * 1.01, 0.3, 0.3), black, 0, ride + 0.08, L / 2 + 0.04);
+    add(new THREE.BoxGeometry(W * 0.98, 0.3, 0.34), black, 0, ride + 0.1, -L / 2 - 0.05);
+    add(new THREE.BoxGeometry(W * 0.98, 0.3, 0.34), black, 0, ride + 0.1, L / 2 + 0.05);
     if (model.grille === 'bmw') {
-      add(new THREE.BoxGeometry(W * 0.2, 0.3, 0.07), black, -W * 0.13, ride + bodyH * 0.72, -L / 2 - 0.03);
-      add(new THREE.BoxGeometry(W * 0.2, 0.3, 0.07), black, W * 0.13, ride + bodyH * 0.72, -L / 2 - 0.03);
+      add(new THREE.BoxGeometry(W * 0.2, 0.32, 0.08), black, -W * 0.13, belt - 0.16, -L / 2 - 0.04);
+      add(new THREE.BoxGeometry(W * 0.2, 0.32, 0.08), black, W * 0.13, belt - 0.16, -L / 2 - 0.04);
     } else if (model.grille === 'audi') {
-      add(new THREE.BoxGeometry(W * 0.52, 0.42, 0.07), black, 0, ride + bodyH * 0.62, -L / 2 - 0.03);
+      add(new THREE.BoxGeometry(W * 0.54, 0.44, 0.08), black, 0, belt - 0.24, -L / 2 - 0.04);
     } else if (model.grille === 'mercedes') {
-      add(new THREE.BoxGeometry(W * 0.56, 0.3, 0.07), chrome, 0, ride + bodyH * 0.7, -L / 2 - 0.03);
+      add(new THREE.BoxGeometry(W * 0.58, 0.3, 0.08), chrome, 0, belt - 0.16, -L / 2 - 0.04);
     } else {
-      add(new THREE.BoxGeometry(W * 0.44, 0.2, 0.07), black, 0, ride + bodyH * 0.66, -L / 2 - 0.03);
+      add(new THREE.BoxGeometry(W * 0.46, 0.2, 0.08), black, 0, belt - 0.18, -L / 2 - 0.04);
     }
-    add(new THREE.BoxGeometry(W * 0.24, 0.15, 0.07), headMat, -W * 0.34, ride + bodyH * 0.78, -L / 2 - 0.03);
-    add(new THREE.BoxGeometry(W * 0.24, 0.15, 0.07), headMat, W * 0.34, ride + bodyH * 0.78, -L / 2 - 0.03);
-    add(new THREE.BoxGeometry(W * 0.26, 0.14, 0.07), tailMat, -W * 0.33, ride + bodyH * 0.8, L / 2 + 0.03);
-    add(new THREE.BoxGeometry(W * 0.26, 0.14, 0.07), tailMat, W * 0.33, ride + bodyH * 0.8, L / 2 + 0.03);
-    add(new THREE.BoxGeometry(0.58, 0.17, 0.04), chrome, 0, ride + 0.1, L / 2 + 0.2);
-    add(new THREE.BoxGeometry(0.09, 0.15, 0.28), paint, -W / 2 - 0.05, ride + bodyH + cabinH * 0.35, cabinZ - cabinLen * 0.42);
-    add(new THREE.BoxGeometry(0.09, 0.15, 0.28), paint, W / 2 + 0.05, ride + bodyH + cabinH * 0.35, cabinZ - cabinLen * 0.42);
+    add(new THREE.BoxGeometry(W * 0.26, 0.16, 0.08), headMat, -W * 0.35, belt - 0.12, -L / 2 - 0.04);
+    add(new THREE.BoxGeometry(W * 0.26, 0.16, 0.08), headMat, W * 0.35, belt - 0.12, -L / 2 - 0.04);
+    add(new THREE.BoxGeometry(W * 0.28, 0.15, 0.08), tailMat, -W * 0.34, belt - 0.1, L / 2 + 0.04);
+    add(new THREE.BoxGeometry(W * 0.28, 0.15, 0.08), tailMat, W * 0.34, belt - 0.1, L / 2 + 0.04);
+    add(new THREE.BoxGeometry(0.58, 0.17, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.5 }), 0, ride + 0.14, L / 2 + 0.23);
+    const mirrorZ = model.style === 'pickup' ? -L * 0.3 : -L * 0.2;
+    add(new THREE.BoxGeometry(0.1, 0.16, 0.3), paint, -W / 2 - 0.06, belt + H * 0.16, mirrorZ);
+    add(new THREE.BoxGeometry(0.1, 0.16, 0.3), paint, W / 2 + 0.06, belt + H * 0.16, mirrorZ);
     if (model.spoiler || model.bigWing) {
-      const wingY = model.bigWing ? H + 0.32 : ride + bodyH + 0.34;
-      add(new THREE.BoxGeometry(W * 0.92, 0.07, 0.36), paint, 0, wingY, L / 2 - 0.12);
-      add(new THREE.BoxGeometry(0.08, wingY - ride - bodyH, 0.3), black, -W * 0.34, (wingY + ride + bodyH) / 2, L / 2 - 0.12);
-      add(new THREE.BoxGeometry(0.08, wingY - ride - bodyH, 0.3), black, W * 0.34, (wingY + ride + bodyH) / 2, L / 2 - 0.12);
+      const wingY = model.bigWing ? H + 0.34 : belt + 0.38;
+      add(new THREE.BoxGeometry(W * 0.94, 0.07, 0.38), paint, 0, wingY, L / 2 - 0.14);
+      add(new THREE.BoxGeometry(0.08, Math.max(0.12, wingY - belt), 0.3), black, -W * 0.34, (wingY + belt) / 2, L / 2 - 0.14);
+      add(new THREE.BoxGeometry(0.08, Math.max(0.12, wingY - belt), 0.3), black, W * 0.34, (wingY + belt) / 2, L / 2 - 0.14);
     }
     if (model.hoodScoop) {
-      add(new THREE.BoxGeometry(W * 0.34, 0.14, L * 0.16), black, 0, ride + bodyH + 0.06, -L * 0.3);
+      add(new THREE.BoxGeometry(W * 0.36, 0.15, L * 0.16), black, 0, belt + 0.02, -L * 0.3);
     }
     if (model.bullbar) {
-      add(new THREE.BoxGeometry(W * 0.8, 0.12, 0.12), chrome, 0, ride + 0.42, -L / 2 - 0.34);
-      add(new THREE.BoxGeometry(0.12, 0.62, 0.12), chrome, -W * 0.36, ride + 0.42, -L / 2 - 0.34);
-      add(new THREE.BoxGeometry(0.12, 0.62, 0.12), chrome, W * 0.36, ride + 0.42, -L / 2 - 0.34);
+      add(new THREE.BoxGeometry(W * 0.82, 0.13, 0.13), chrome, 0, ride + 0.48, -L / 2 - 0.36);
+      add(new THREE.BoxGeometry(0.13, 0.68, 0.13), chrome, -W * 0.37, ride + 0.48, -L / 2 - 0.36);
+      add(new THREE.BoxGeometry(0.13, 0.68, 0.13), chrome, W * 0.37, ride + 0.48, -L / 2 - 0.36);
     }
     if (model.spareWheel) {
-      const spare = add(new THREE.CylinderGeometry(0.42, 0.42, 0.24, 16), black, 0, ride + bodyH + 0.3, L / 2 + 0.16);
+      const spare = add(new THREE.CylinderGeometry(0.44, 0.44, 0.26, 18), black, 0, belt + 0.28, L / 2 + 0.18);
       spare.rotation.x = Math.PI / 2;
     }
-    const wr = model.style === 'suv' || model.style === 'pickup' ? 0.42 : model.lowered ? 0.31 : 0.35;
+    const wr = model.style === 'suv' || model.style === 'pickup' ? 0.43 : model.lowered ? 0.31 : 0.35;
     const wheelBase = L * 0.32;
-    addWheel(-W / 2 + 0.06, -wheelBase, wr, true);
-    addWheel(W / 2 - 0.06, -wheelBase, wr, true);
-    addWheel(-W / 2 + 0.06, wheelBase, wr, false);
-    addWheel(W / 2 - 0.06, wheelBase, wr, false);
+    // Dark wheel-arch discs behind the wheels.
+    for (const side of [-1, 1]) {
+      for (const wz of [-wheelBase, wheelBase]) {
+        const arch = add(new THREE.CylinderGeometry(wr * 1.22, wr * 1.22, 0.06, 20), black,
+          side * (W * 0.47), wr, wz);
+        arch.rotation.z = Math.PI / 2;
+      }
+    }
+    addWheel(-W / 2 + 0.04, -wheelBase, wr, true);
+    addWheel(W / 2 - 0.04, -wheelBase, wr, true);
+    addWheel(-W / 2 + 0.04, wheelBase, wr, false);
+    addWheel(W / 2 - 0.04, wheelBase, wr, false);
   }
-
   g.userData.wheels = wheels;
   g.userData.model = model;
   g.userData.radius = Math.max(model.width, model.length * 0.42);

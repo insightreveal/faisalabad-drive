@@ -65,7 +65,7 @@ export function stepVehicle(state, input, dt, profile = {}) {
   if (!input.throttle && !input.brake && Math.abs(state.speed) < 0.08) state.speed = 0;
 
   // --- Steering (bicycle model, speed-sensitive) ---
-  const target = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+  const target = (input.right ? 1 : 0) - (input.left ? 1 : 0); // +steer = right, heading grows clockwise (N->E)
   const steerRate = target === 0 ? 9 : 6; // wheel returns faster than it turns in
   state.steer += (target - state.steer) * Math.min(1, dt * steerRate);
   if (Math.abs(state.steer) < 0.001) state.steer = 0;

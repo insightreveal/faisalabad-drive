@@ -94,19 +94,40 @@ const groundTex = canvasTexture(256, 256, (ctx, w, h) => {
 });
 groundTex.repeat.set(220, 220);
 const facadeTex = canvasTexture(256, 256, (ctx, w, h) => {
-  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h);
-  noise(ctx, w, h, 700, ['#f4f1ea', '#e9e4d8', '#efe9dd'], 3);
-  // Window grid: one texture tile = ~12 m wide, ~12 m tall (4 floors).
+  ctx.fillStyle = '#f7f3ea'; ctx.fillRect(0, 0, w, h);
+  noise(ctx, w, h, 1400, ['#efe8da', '#e6ddcb', '#f2ecdf', '#ddd2bc'], 4);
+  // Weather stains running down the plaster.
+  for (let i = 0; i < 26; i++) {
+    ctx.fillStyle = `rgba(120,105,80,${0.04 + Math.random() * 0.08})`;
+    ctx.fillRect(Math.random() * w, Math.random() * h * 0.5, 3 + Math.random() * 9, 40 + Math.random() * 130);
+  }
+  // One tile = ~12 m wide, ~12 m tall (4 floors).
   for (let floor = 0; floor < 4; floor++) {
+    ctx.fillStyle = 'rgba(90,75,55,0.28)';
+    ctx.fillRect(0, floor * 64 + 60, w, 4); // floor band / cornice shadow
     for (let col = 0; col < 4; col++) {
-      const x = 18 + col * 60, y = 16 + floor * 62;
-      const lit = Math.random() < 0.16;
-      ctx.fillStyle = lit ? '#ffe9b0' : '#33424e';
-      ctx.fillRect(x, y, 34, 40);
-      ctx.fillStyle = 'rgba(255,255,255,0.35)';
-      ctx.fillRect(x, y, 34, 7);
-      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-      ctx.strokeRect(x, y, 34, 40);
+      const x = 17 + col * 61, y = 13 + floor * 64;
+      ctx.fillStyle = '#8a7a5f';
+      ctx.fillRect(x - 3, y - 3, 40, 48); // frame
+      const lit = Math.random() < 0.15;
+      ctx.fillStyle = lit ? '#ffe9b0' : '#2c3a46';
+      ctx.fillRect(x, y, 34, 42);
+      ctx.fillStyle = 'rgba(190,220,240,0.4)';
+      ctx.fillRect(x + 3, y + 3, 12, 36); // glass reflection
+      ctx.strokeStyle = 'rgba(20,26,32,0.65)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + 17, y); ctx.lineTo(x + 17, y + 42);
+      ctx.moveTo(x, y + 21); ctx.lineTo(x + 34, y + 21);
+      ctx.stroke();
+      if (Math.random() < 0.4) { // AC outdoor unit under the window
+        ctx.fillStyle = '#cfd4d6';
+        ctx.fillRect(x + 4, y + 45, 26, 13);
+        ctx.strokeStyle = 'rgba(90,100,105,0.7)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 4, y + 45, 26, 13);
+        ctx.beginPath(); ctx.arc(x + 17, y + 51, 5, 0, Math.PI * 2); ctx.stroke();
+      }
     }
   }
 });
@@ -373,6 +394,7 @@ function buildCity(data) {
   }
 
   addTreesAndLights(data);
+  addBuildingDetails(data);
   addGhantaGhar();
   if (life) {
     scene.remove(life.group);
@@ -384,6 +406,74 @@ function buildCity(data) {
 
 // Trees + streetlights along roads, kept off the carriageway and out of
 // buildings. Instanced for performance.
+
+// Bazaar details: shop signboards + awnings facing the nearest road, and
+// black water tanks on roofs (very Faisalabad).
+const SHOP_NAMES = ['CHINIOT BAZAR', 'RAIL BAZAR', 'JHANG BAZAR', 'GOL BAZAR', 'AMINPUR BAZAR',
+  'BHOWANA BAZAR', 'KARKHANA BAZAR', 'MONTGOMERY BAZAR', 'TEA STALL', 'MOBILE SHOP',
+  'GARMENTS', 'SWEETS', 'ELECTRONICS', 'GENERAL STORE'];
+const SHOP_COLORS = ['#b02020', '#2050a0', '#1e7a3c', '#c86a18', '#6b2a7a', '#0f6b7a'];
+function signTexture(name, bg) {
+  return canvasTexture(512, 96, (ctx, w, h) => {
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 5;
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 46px system-ui, Arial';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(name, w / 2, h / 2 + 2);
+  });
+}
+function addBuildingDetails(data) {
+  const signMats = SHOP_NAMES.map((name, i) => new THREE.MeshStandardMaterial({
+    map: signTexture(name, SHOP_COLORS[i % SHOP_COLORS.length]), roughness: 0.7 }));
+  const awningMats = SHOP_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, side: THREE.DoubleSide }));
+  const tankGeo = new THREE.CylinderGeometry(0.85, 0.85, 1.25, 14);
+  const tankMat = new THREE.MeshStandardMaterial({ color: 0x1e2124, roughness: 0.85 });
+  const tanks = [];
+  let signs = 0;
+  for (const building of data.buildings) {
+    const pts = building.points;
+    if (!pts.length) continue;
+    const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+    const cz = pts.reduce((a, p) => a + p.z, 0) / pts.length;
+    if (hashCode(building.id + 'tank') < 0.45 && building.height > 5) {
+      tanks.push({ x: cx, z: cz, y: building.height + 0.65 });
+    }
+    if (signs >= 170) continue;
+    const near = nearestRoad(data.roads, cx, cz);
+    if (!near || near.distance > 26 || near.distance < 4) continue;
+    if (hashCode(building.id + 'shop') > 0.55) continue;
+    const dirx = near.x - cx, dirz = near.z - cz;
+    const dl = Math.hypot(dirx, dirz) || 1;
+    // Signboard on the road-facing wall, ~3.4 m up.
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.95, 0.18),
+      signMats[Math.floor(hashCode(building.id) * signMats.length)]);
+    const wallDist = Math.max(2.2, near.distance - near.width / 2 - 0.6);
+    sign.position.set(cx + (dirx / dl) * wallDist, 3.5, cz + (dirz / dl) * wallDist);
+    sign.lookAt(near.x, 3.5, near.z);
+    cityGroup.add(sign);
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.08, 1.7),
+      awningMats[Math.floor(hashCode(building.id + 'aw') * awningMats.length)]);
+    awning.position.set(cx + (dirx / dl) * (wallDist + 0.8), 2.85, cz + (dirz / dl) * (wallDist + 0.8));
+    awning.lookAt(near.x, 2.35, near.z);
+    cityGroup.add(awning);
+    signs++;
+  }
+  if (tanks.length) {
+    const inst = new THREE.InstancedMesh(tankGeo, tankMat, tanks.length);
+    const dummy = new THREE.Object3D();
+    tanks.forEach((tank, i) => {
+      dummy.position.set(tank.x, tank.y, tank.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    inst.castShadow = true;
+    cityGroup.add(inst);
+  }
+}
+
 function addTreesAndLights(data) {
   const treeSpots = [], lightSpots = [];
   for (const road of data.roads) {
@@ -843,7 +933,7 @@ function animate(now) {
   for (const w of carMesh.userData.wheels) {
     w.tyre.rotation.x = wheelSpin;
     w.hub.rotation.x = wheelSpin;
-    if (w.front) w.pivot.rotation.y = vehicle.steer * 0.42;
+    if (w.front) w.pivot.rotation.y = -vehicle.steer * 0.42; // +steer (right) turns wheels right
   }
 
   // Camera: behind the car, looking down the road. Drag orbits briefly.
